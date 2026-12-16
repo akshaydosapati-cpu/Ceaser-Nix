@@ -255,8 +255,9 @@ pub struct WinCapture {
 
 impl WinCapture {
     pub fn new(target: Option<TargetBinding>) -> Result<WinCapture, String> {
-        if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
-            return Err("capture: Windows.Graphics.Capture is not supported here (Windows 10 1903 or later)".into());
+        let supported = GraphicsCaptureSession::IsSupported().map_err(err("support detection"))?;
+        if !supported {
+            return Err("capture: Windows.Graphics.Capture is not supported in this Windows session".into());
         }
         let monitors = monitors();
         if monitors.is_empty() {

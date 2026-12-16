@@ -197,16 +197,12 @@ def test_doctor_names_the_selected_model_and_its_key(monkeypatch):
 
 def test_brain_exits_when_the_app_closes_its_stdin(monkeypatch):
     import os
-    import signal
-    import threading
 
-    fired = threading.Event()
-    monkeypatch.setattr(os, "kill", lambda pid, sig: fired.set() if sig == signal.SIGTERM else None)
     r, w = os.pipe()
-    exit_with_app(os.fdopen(r, "rb"))
-    assert not fired.wait(0.2)  # the app is still there
+    stopped = exit_with_app(os.fdopen(r, "rb"))
+    assert not stopped.wait(0.2)  # the app is still there
     os.close(w)  # the app went away
-    assert fired.wait(2)
+    assert stopped.wait(2)
 
 
 def test_serve_parser_accepts_provider_flags():

@@ -1521,14 +1521,15 @@ def interpreter_line(executable: str | None = None, prefix: str | None = None, b
     return f"brain python: {exe} (Python {platform.python_version()}, {origin})"
 
 
-def exit_with_app(stdin=None) -> None:
+def exit_with_app(stdin=None):
     """Freefall.app keeps our stdin open; when the app goes away (even a crash
     or force quit) stdin closes and the brain it started exits with it, so a
-    stale brain with old keys never outlives the app."""
-    import signal
+    stale brain with old keys never outlives the app. Return an event so the
+    asyncio server can close its control endpoint before the process exits."""
     import threading
 
     stream = stdin or sys.stdin.buffer
+    stopped = threading.Event()
 
     def watch():
         try:
@@ -1536,9 +1537,10 @@ def exit_with_app(stdin=None) -> None:
                 pass
         except (OSError, ValueError):
             pass
-        os.kill(os.getpid(), signal.SIGTERM)
+        stopped.set()
 
     threading.Thread(target=watch, name="exit-with-app", daemon=True).start()
+    return stopped
 
 
 def cmd_serve(args):
@@ -1550,8 +1552,7 @@ def cmd_serve(args):
     print(interpreter_line(), flush=True)
     for note in serve_notes(cfg):
         print(f"note: {note}", flush=True)
-    if os.environ.get("FREEFALL_EXIT_WITH_APP") == "1":
-        exit_with_app()
+    stop_with_app = exit_with_app() if os.environ.get("FREEFALL_EXIT_WITH_APP") == "1" else None
     from .audio import local_speech
 
     if local_speech.is_local(cfg.stt):
@@ -1574,8 +1575,21 @@ def cmd_serve(args):
         f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
         flush=True,
     )
+    async def serve_until_stopped():
+        if stop_with_app is None:
+            await serve(args.host, args.port, cfg)
+            return
+        server_task = asyncio.create_task(serve(args.host, args.port, cfg))
+        while not server_task.done():
+            if stop_with_app.is_set():
+                server_task.cancel()
+                await asyncio.gather(server_task, return_exceptions=True)
+                return
+            await asyncio.sleep(0.05)
+        await server_task
+
     try:
-        asyncio.run(serve(args.host, args.port, cfg))
+        asyncio.run(serve_until_stopped())
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
