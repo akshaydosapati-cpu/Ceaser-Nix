@@ -41,12 +41,13 @@ $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".c
 $PreviousRustFlags = $env:RUSTFLAGS
 try {
   $env:RUSTFLAGS = "--remap-path-prefix=$Root=ceaser-nix --remap-path-prefix=$CargoHome=cargo"
-  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p ceaser-nix-windows --bin ceaser-nix-windows
+  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p ceaser-nix-windows --bin ceaser-nix-windows --bin ceaser-nix-windows-desktop
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
 }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\ceaser-nix-windows.exe") -Destination (Join-Path $Stage "bin")
+Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\ceaser-nix-windows-desktop.exe") -Destination (Join-Path $Stage "bin")
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"

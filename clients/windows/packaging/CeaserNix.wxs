@@ -20,6 +20,9 @@
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="CEASER NIX" />
     </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuSubfolder" Name="CEASER NIX" />
+    </StandardDirectory>
 
     <!-- Everything build-msi.ps1 staged: bin\, brain\, ceaser-nix-brain.cmd, LICENSE. -->
     <ComponentGroup Id="Staged" Directory="INSTALLFOLDER">
@@ -30,9 +33,16 @@
       <Environment Id="CeaserNixPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="yes" />
     </Component>
 
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuSubfolder" Guid="16BDA89E-C8EC-4CF5-B3D8-2E56E8144DA1">
+      <Shortcut Id="CeaserNixDesktopShortcut" Name="CEASER NIX" Target="[INSTALLFOLDER]bin\ceaser-nix-windows-desktop.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="RemoveCeaserNixStartMenuFolder" On="uninstall" />
+      <RegistryValue Root="HKLM" Key="Software\CEASER NIX" Name="DesktopShortcutInstalled" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
     <Feature Id="Main" Title="CEASER NIX" Level="1">
       <ComponentGroupRef Id="Staged" />
       <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="StartMenuShortcut" />
     </Feature>
   </Package>
 </Wix>

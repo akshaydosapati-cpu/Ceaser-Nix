@@ -1,5 +1,46 @@
 # CEASER NIX for Windows
 
+## Desktop application (Phase 3 in progress)
+
+The native Windows desktop shell is built from the same Rust Windows package
+and runs beside the existing native client. It starts the Python brain on
+loopback when needed, connects tasks through the existing Windows client and
+shows task output in a native window. It currently exposes dry-run only and
+asks before each task uses the configured screen path. Run stays disabled until
+the local brain is ready. The app reports a lost local connection and offers a
+brain restart action. Closing the window hides it to the tray; choose Quit from
+the tray menu to shut down the brain started by this app. History currently
+shows tasks completed during the current app session and clears on exit; it
+does not display or modify the brain's persisted memory.
+
+Windows SDK and the MSVC developer environment are required. From the
+repository root, build both native executables with:
+
+```cmd
+cargo build --locked --manifest-path clients\Cargo.toml -p ceaser-nix-windows --bin ceaser-nix-windows --bin ceaser-nix-windows-desktop
+```
+
+Run the GUI with:
+
+```cmd
+clients\target\debug\ceaser-nix-windows-desktop.exe
+```
+
+For a development brain, `CEASER_NIX_PYTHON` can point to the Python
+interpreter containing the CEASER NIX package and pinned dependencies. The
+packaged MSI places the standalone interpreter at `brain\python\python.exe`.
+Provider choices and non-secret settings continue to use the brain's existing
+configuration; provider credentials belong in the provider's environment
+variable and are not saved by this shell.
+
+The desktop shell is still under implementation. It does not yet provide the
+macOS overlay, first-run onboarding, native settings/provider panes, persistent
+history or memory inspection, voice UI, global activation shortcuts, or
+service-enforced consent. Drive mode remains unavailable. A debug-only local
+UI test mode can use synthetic fixture input; release builds ignore that mode.
+See [`../../docs/WINDOWS_FEATURE_PARITY.md`](../../docs/WINDOWS_FEATURE_PARITY.md)
+for the current feature mapping and verification boundary.
+
 The Windows client: the shared Rust core (`../core`) plus real Windows
 backends. One binary, `ceaser-nix-windows`, talks to the brain over the loopback
 WebSocket like the macOS app does.

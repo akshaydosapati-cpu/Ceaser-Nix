@@ -196,7 +196,7 @@ pub fn run_with_output(
         Some(text) => {
             c.send_text(text)?;
             let start = Instant::now();
-            wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed())
+            wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed(), &mut output)
         }
     };
     // Exit: let go of anything the agent still holds (the Drop does it too,
@@ -230,6 +230,7 @@ fn wait_for_task<T: Transport>(
     c: &mut Client<T>,
     budget: Duration,
     mut elapsed: impl FnMut() -> Duration,
+    output: &mut impl FnMut(String),
 ) -> Result<(), String> {
     let mut last_frame = Duration::ZERO;
     loop {
@@ -246,6 +247,7 @@ fn wait_for_task<T: Transport>(
             return Ok(()); // Esc twice while a batch ran
         }
         if let Some(BrainEvent::TaskUpdated(t)) = event {
+            output(format!("task {}: {}", t.state, t.title));
             match t.state.as_str() {
                 "done" => return Ok(()),
                 "stopped" => return Err("task stopped".into()),
@@ -304,8 +306,13 @@ mod tests {
             // The first read reaches the one-second refresh boundary.
             let budget = Duration::from_secs(seconds);
             let mut clock = [0, 1, 1, 1].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let mut output = Vec::new();
+            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), &mut |line| {
+                output.push(line)
+            });
             assert_eq!(outcome, expected);
+            assert_eq!(output.len(), states.len());
+            assert!(output.iter().zip(states).all(|(line, state)| line.contains(state)));
             assert_eq!(*h.grabs.borrow(), frames);
             assert_eq!(h.ax_reads.borrow().len(), frames as usize);
         };
