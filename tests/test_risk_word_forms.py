@@ -14,13 +14,13 @@ import re
 
 import pytest
 
-from freefall.commands import parse_line
-from freefall.decide import base as q
-from freefall.decide.fake import FakeDecider
-from freefall.decide import local
-from freefall.decide.local import LocalDecider, risky
-from freefall.elements import parse_table
-from freefall.safety.gate import SafetyGate
+from ceaser_nix.commands import parse_line
+from ceaser_nix.decide import base as q
+from ceaser_nix.decide.fake import FakeDecider
+from ceaser_nix.decide import local
+from ceaser_nix.decide.local import LocalDecider, risky
+from ceaser_nix.elements import parse_table
+from ceaser_nix.safety.gate import SafetyGate
 
 from test_elements import payload
 from brain_host import as_brain_host
@@ -147,7 +147,7 @@ def test_word_forms_trigger_the_name_floor(name):
 
 
 # Longer words that only start like a risk word, and labels that name a
-# folder or a state rather than an action. A false match here makes Freefall
+# folder or a state rather than an action. A false match here makes CEASER NIX
 # ask for ordinary clicks.
 @pytest.mark.parametrize(
     "text",

@@ -5,9 +5,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use freefall_client_core::media::HEADER_BYTES;
-use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding, element_table};
-use freefall_client_core::protocol::*;
+use ceaser_nix_client_core::media::HEADER_BYTES;
+use ceaser_nix_client_core::privacy::{AxNode, CaptureScope, TargetBinding, element_table};
+use ceaser_nix_client_core::protocol::*;
 use serde_json::{Value, json};
 
 fn spec() -> Value {
@@ -88,7 +88,7 @@ fn client_payloads_fit_the_spec() {
         &s,
         "SessionCreate",
         &SessionCreate {
-            client: "freefall-windows/0.1".into(),
+            client: "ceaser-nix-windows/0.1".into(),
             displays: vec![display],
             modes: vec![Mode::DryRun, Mode::Background],
             mode: Mode::Background,

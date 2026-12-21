@@ -1,13 +1,13 @@
-# Freefall for Windows
+# CEASER NIX for Windows
 
 The Windows client: the shared Rust core (`../core`) plus real Windows
-backends. One binary, `freefall-windows`, talks to the brain over the loopback
+backends. One binary, `ceaser-nix-windows`, talks to the brain over the loopback
 WebSocket like the macOS app does.
 
 ```
-freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
+ceaser-nix-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
                  [--mode dry-run|background|guide] [--private APP] [--seconds N]
-freefall-windows --fake ...      # fake backends, any OS: nothing captured or touched
+ceaser-nix-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
 
 Dry-run is the default. Full screen is the default capture scope; `--private
@@ -20,7 +20,7 @@ Command results and replies go to stdout. The exit status is 0 when the task
 is done, when you stopped it with Esc twice, or when there was no `--text`
 (a connection check); 1 when the brain stopped the task, `--seconds` ran out
 first or the run failed (no brain, for one), with the reason on stderr; 2 for bad arguments, including a blank
-`--text`. The Linux client (`freefall-linux`) shares this runner.
+`--text`. The Linux client (`ceaser-nix-linux`) shares this runner.
 
 If every build script fails on Windows with `LNK1104: cannot open file
 ...build_script_build-*.exe`, the checkout path is too long: files under
@@ -51,13 +51,13 @@ the agent) applies while commands run or the agent holds a key or button,
 and not in background or guide mode, as in the macOS app: the rest of the
 batch never runs and held keys are let go.
 
-Esc twice may not reach Freefall while a window running as administrator
+Esc twice may not reach CEASER NIX while a window running as administrator
 has focus: Windows does not pass input meant for an elevated window to a
 non-elevated process's hooks. Click a normal window first, or close the
-terminal running `freefall-windows`. The client says so before the first frame.
+terminal running `ceaser-nix-windows`. The client says so before the first frame.
 
 Drive mode needs a consent UI the headless binary does not have, so
-`freefall-windows` refuses `--mode drive` today (TODO in
+`ceaser-nix-windows` refuses `--mode drive` today (TODO in
 `clients/core/src/runner.rs`). The drive fixes above are tested with fakes on
 any OS and, on the Windows runner, by `tests/e2e_windows.rs`; none has run on
 a real desktop yet.
@@ -83,7 +83,7 @@ make test-clients      # plus the real brain: tests/brain_platform.rs checks ctr
 ```
 
 `tests/e2e_windows.rs` runs on a real Windows desktop only (the
-`windows-latest` CI job sets `FREEFALL_WINDOWS_E2E=1`): it starts the brain
+`windows-latest` CI job sets `CEASER_NIX_WINDOWS_E2E=1`): it starts the brain
 with a scripted fake model and the fixture app (`src/bin/fixture.rs`: a Name
 field, a Password field holding a known secret, a button), binds to the
 fixture in Private mode, types into the field and presses the button through
@@ -92,24 +92,27 @@ appeared in any tree, every read and frame was the fixture's, a full-screen
 frame is a JPEG of the primary display, and the hooks turn the user's Esc
 twice into a stop while ignoring the agent's own tagged Esc.
 
-## What has never run on real Windows
+## Windows runtime verification
 
-Everything under `src/win/`, the fixture app and `tests/e2e_windows.rs` have
-only been type-checked (`make check-windows`); there was no Windows machine
-and the `windows-latest` CI job is waiting on GitHub Actions billing. The
-first run there is the real test of: capture (monitor and per-window, the
-first-frame wait, resize handling), the WIC JPEG settings, the UIA cache
-request and pattern calls, posted background messages, SendInput, the hooks,
-the fixture's element numbering, and the MSI. The OS-neutral modules listed
-above are fully tested on macOS.
+On the current Windows host, the native Windows Graphics Capture E2E and the
+FixtureApp-targeted UI Automation E2E have passed using the scripted fake
+brain. The fixture test types into and presses controls in FixtureApp only.
+These results verify the tested capture path and fixture interaction; they do
+not establish that every UI Automation pattern, background message path,
+multi-monitor/DPI scenario, or MSI installation works across Windows systems.
+
+The global Escape-hook E2E and Drive-mode input tests have not been run because
+they exercise global desktop input. Drive mode is refused by the headless
+client until a consent UI is available. The `windows-latest` CI job is
+independent of these local verification results.
 
 ## Packaging
 
-`packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
+`packaging/build-msi.ps1` builds `CEASER NIX-<version>-x64.msi` (WiX 5, pinned):
 the release client in `bin\` (added to PATH), a standalone CPython in
 `brain\python\` checked against the SHA-256 you pass, the brain installed into
 it from this checkout with its exactly pinned dependencies (wheels only), and
-`freefall-brain.cmd` to start it on loopback. No path of the build machine
+`ceaser-nix-brain.cmd` to start it on loopback. No path of the build machine
 ships: the client is built with `--remap-path-prefix` for the checkout and
 the cargo home, pip installs with `--no-compile`, `direct_url.json` and the
 `Scripts\` launchers are removed, byte-code is compiled once with
@@ -117,7 +120,7 @@ the cargo home, pip installs with `--no-compile`, `direct_url.json` and the
 the brain runs with `-B`, and the build fails if any staged file still names
 the checkout, the stage folder or the cargo home. It builds a file; it does
 not sign, upload or publish. The `windows-msi` CI job runs it when the
-`FREEFALL_PY_URL` and `FREEFALL_PY_SHA256` repository variables are set.
+`CEASER_NIX_PY_URL` and `CEASER_NIX_PY_SHA256` repository variables are set.
 
 ```
 pwsh clients/windows/packaging/build-msi.ps1 -PythonUrl <install_only archive URL> -PythonSha256 <hex>

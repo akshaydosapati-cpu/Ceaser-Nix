@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from freefall import audio, cli
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.decide import Answer
+from ceaser_nix import audio, cli
+from ceaser_nix.brain import RunResult
+from ceaser_nix.config import Config
+from ceaser_nix.decide import Answer
 
 from test_voice_local import _fake_capture
 
@@ -27,11 +27,11 @@ def run_file(tmp_path, monkeypatch, *decisions):
     chunks = audio.wav_chunks
     monkeypatch.setattr(audio, "wav_chunks", lambda path, realtime: chunks(path, realtime=False))
     decide = AsyncMock(side_effect=decisions)
-    monkeypatch.setattr("freefall.decide.get_decider", lambda *args: SimpleNamespace(decide=decide))
-    monkeypatch.setattr("freefall.tasks.TaskStore", Mock())
-    monkeypatch.setattr("freefall.telemetry.Telemetry", Mock())
+    monkeypatch.setattr("ceaser_nix.decide.get_decider", lambda *args: SimpleNamespace(decide=decide))
+    monkeypatch.setattr("ceaser_nix.tasks.TaskStore", Mock())
+    monkeypatch.setattr("ceaser_nix.telemetry.Telemetry", Mock())
     run = AsyncMock(return_value=RunResult(status="done"))
-    monkeypatch.setattr("freefall.brain.Brain.run", run)
+    monkeypatch.setattr("ceaser_nix.brain.Brain.run", run)
     cfg = Config(
         provider="fake:demo",
         decider="fake",

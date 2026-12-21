@@ -68,7 +68,7 @@ issue, never the whole job.
 
 ## Adding a provider
 
-1. Add `src/freefall/providers/<vendor>.py` with `create(model, config) -> Provider`.
+1. Add `src/ceaser_nix/providers/<vendor>.py` with `create(model, config) -> Provider`.
 2. Register the vendor alias in `providers/__init__.py` (`VENDORS`).
 3. Add a key env var default in `config.py` (`DEFAULT_KEY_ENVS`) and a base URL if needed.
 4. Add a mocked streaming test in `tests/test_providers.py`.
@@ -80,9 +80,11 @@ Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `crea
 ## Windows and Linux clients
 
 The Windows and Linux clients are Rust, in `clients/` (shared core plus one
-crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/freefall-protocol.v1.json`;
-change it first, then the brain and the clients (`make test-protocol`). Layout,
+crate per OS); unit tests run on any OS with fake backends:
+`make test-clients`. The compatibility schema is
+`protocol/freefall-protocol.v1.json`; its schema identifier and `freefall/0.2`
+brain id are retained. Change the schema first, then the brain and clients
+(`make test-protocol`). Layout,
 technology choice and the first tasks per OS: `clients/MONOREPO.md`.
 
 ## Style

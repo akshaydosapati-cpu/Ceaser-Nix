@@ -4,18 +4,18 @@
 
 CEASER NIX is a desktop AI assistant project for understanding requests, observing a computer, and helping carry out tasks through conversation. The long-term goal is a shared intelligence layer with native Windows and macOS experiences.
 
-This repository is an adaptation of an existing voice-and-screen agent codebase. Its implementation, package, executable, and some build artifacts still use the internal name `freefall`; those identifiers are intentionally retained for compatibility. The product rebrand and the universal Windows/macOS experience are not complete. This README describes the code that exists today and marks work that remains experimental or planned.
+The product identity is CEASER NIX. Existing user data and integrations retain explicit compatibility paths where renaming would otherwise break them; the original MIT license and required upstream attribution remain in [LICENSE](LICENSE).
 
 ## What is implemented
 
 | Capability | Status in this checkout |
 | --- | --- |
-| Python assistant and command-line interface | Implemented; installed CLI is currently named `freefall`. |
+| Python assistant and command-line interface | Implemented as the `ceaser-nix` distribution, `ceaser_nix` package and `ceaser-nix` command. `freefall` remains as a compatibility command and import namespace. |
 | Voice input and spoken replies | Implemented with optional microphone input and speech components. Provider, model, and operating-system support vary by path. |
 | Screen capture and model-assisted computer use | Implemented in the Python brain; the default flow sends screen context to the configured provider. Dry-run is the default for CLI actions. |
 | Safety checks, confirmations, interruption | Implemented across the brain and clients, with dry-run, guide/background modes, confirmations for protected actions, user-takeover handling, and an Escape stop mechanism. Exact behavior depends on client and mode. |
 | macOS companion app | Swift app targeting macOS 14 or later; built from `app/`. |
-| Windows client | Rust client and Windows-specific backends exist. Real Windows runtime and installer readiness have not been established by this README review. The Windows README records that real-backend validation remains outstanding. |
+| Windows client | Rust client and Windows-specific backends exist. The Phase 1 baseline built on Windows; native capture and fixture-targeted UI Automation passed, as did fake-provider brain/client dry-run communication. Installer publication is not verified. |
 | Linux client | Rust client has X11 and Wayland paths. Runtime support depends on display server permissions and portals; see [client notes](clients/README.md). |
 | Live multimodal mode | Preview. Provider integrations and tests exist; real-provider behavior is not asserted here. |
 | MCP server | Implemented in the Python CLI; use the local safety boundary and token configuration when enabling HTTP mode. |
@@ -28,10 +28,10 @@ This repository is an adaptation of an existing voice-and-screen agent codebase.
 | Platform | Current implementation | Practical status |
 | --- | --- | --- |
 | macOS 14+ | Swift menu-bar companion and Python brain | Primary packaged app path. Requires Apple Command Line Tools and runtime privacy permissions. |
-| Windows | Rust client, shared Rust core, Windows capture/accessibility/input backends, MSI build script | Preview/under validation. The source includes real backends, but real Windows execution and release readiness must be confirmed separately. |
+| Windows | Rust client, shared Rust core, Windows capture/accessibility/input backends, MSI build script | Native capture and FixtureApp-targeted UI Automation E2Es passed on the current Windows host; MSI distribution and broad machine coverage remain unverified. |
 | Linux | Rust client with X11 and Wayland implementations; AppImage build script | Preview. X11/Wayland capability and portal support differ; consult [client notes](clients/README.md). |
 
-CI includes platform-specific jobs, but workflow definitions do not prove that a given job has passed recently. No build or runtime test was run to prepare this README.
+CI includes platform-specific jobs, but workflow definitions do not prove that a given job has passed recently. See [current state](docs/CEASER_CURRENT_STATE.md) for the latest local verification and platform limits.
 
 ## How the system works
 
@@ -59,13 +59,13 @@ flowchart LR
     P -. optional .-> LM[Local model endpoint]
 ```
 
-The diagram summarizes the implemented brain/client design. It does not imply complete platform parity or a finished CEASER NIX product integration.
+The diagram summarizes the current brain/client design. It does not imply complete platform parity or a published, release-ready product.
 
 ## Architecture and repository map
 
 ```text
-CEASER-NIX/
-├── src/freefall/          Python brain, CLI, providers, planning, safety, voice, capture
+CEASER NIX/
+├── src/ceaser_nix/          Python brain, CLI, providers, planning, safety, voice, capture
 ├── app/                   Swift macOS companion and tests
 ├── clients/
 │   ├── core/               Shared Rust client runtime
@@ -83,7 +83,7 @@ CEASER-NIX/
 └── LICENSE                MIT license and retained upstream copyright
 ```
 
-The Python distribution and entry point remain `freefall` in `pyproject.toml`. The Swift app and Rust crates also retain Freefall identifiers. This documentation does not rename code, packages, assets, or protocol fields.
+The distribution is `ceaser-nix`, the import package is `ceaser_nix`, the primary CLI is `ceaser-nix`, the Windows binary is `ceaser-nix-windows.exe`, and the macOS bundle is `CEASER NIX.app`. The WebSocket protocol identifier remains `freefall/0.2` for compatibility.
 
 ## Local processing, providers, and privacy
 
@@ -104,7 +104,7 @@ The repository's `scripts/install.sh` supports macOS only. From the checkout roo
 
 ```sh
 scripts/install.sh
-open app/build/Freefall.app
+open "app/build/CEASER NIX.app"
 ```
 
 To install only the Python brain, use `scripts/install.sh --brain`. To run the no-key scripted demo from the installed environment:
@@ -145,13 +145,17 @@ Run from the repository root. These commands are defined by the root `Makefile`:
 | `make ci` | Configured merge gate: lint, schema, Python, Rust, Swift, and security checks. |
 | `make app` | macOS Python brain plus Swift app installation/build. |
 
-No command above was executed for this README change. See [CONTRIBUTING.md](CONTRIBUTING.md) for test isolation and contribution rules.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for test isolation and contribution rules.
 
 ## Configuration
 
 `.env.example` lists optional provider key names and configuration overrides. Copy it to `.env` only for local development and set values through a shell or secret manager; the example file contains no credentials. The Python configuration reads keys from the process environment at call time. Do not commit `.env` or put keys in issues, logs, or screenshots.
 
-Provider key names shown in `.env.example` include `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `AI_GATEWAY_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, and `TYPESAFE_API_KEY`. Optional settings use the `FREEFALL_` prefix because that is the current internal configuration namespace; consult `src/freefall/config.py` for supported fields and defaults rather than assuming every environment variable is active.
+Provider key names shown in `.env.example` include `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `AI_GATEWAY_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, and `TYPESAFE_API_KEY`. CEASER NIX settings use the `CEASER_NIX_` prefix; the old `FREEFALL_` settings prefix is read as a compatibility fallback. The default configuration file is `~/.config/ceaser-nix/config.toml` (with the former path still recognized), and the working-directory file is `ceaser-nix.toml`.
+
+## Updates and release verification
+
+The updater is configured for the CEASER NIX GitHub repository, but this checkout ships an empty signing-key list. It therefore reports updates as unavailable and refuses to fetch or install release assets until CEASER NIX release signing is configured. The legacy `freefall-update.json` manifest filename remains part of the existing update format. Release publication and artifact availability have not been verified.
 
 ## Safety and emergency stop
 
@@ -162,7 +166,7 @@ Provider key names shown in `.env.example` include `OPENAI_API_KEY`, `ANTHROPIC_
 - Private mode is intended to limit capture to a selected application. If the client cannot safely identify or capture the target, platform paths may fail closed.
 - Review [SECURITY.md](SECURITY.md) for the project's security notes and responsible vulnerability reporting.
 
-These are source-backed design and implementation descriptions, not a guarantee that every platform backend or release has passed real-device testing.
+Windows capture and the isolated FixtureApp UI Automation path have passed on the current host. Global Escape-hook and Drive-mode input E2Es were not run because they send global desktop input. macOS and Linux runtime paths were not verified on this Windows host. These results do not guarantee compatibility with every machine or release.
 
 ## Testing and CI
 
@@ -174,13 +178,13 @@ make test-clients
 make ci
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for platform-specific checks and the offline-testing rules. The complete suite was not run as part of this documentation update.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for platform-specific checks and the offline-testing rules. [Current state](docs/CEASER_CURRENT_STATE.md) records test counts, sandbox limits and checks that still require macOS or Linux.
 
 ## Roadmap
 
 The product direction is to complete the CEASER NIX identity and deliver a consistent natural-conversation assistant across Windows and macOS. Practical work includes:
 
-1. Complete product branding and user-facing documentation without breaking existing package, protocol, or installer compatibility.
+1. Finish reviewing the product identity migration and compatibility behavior.
 2. Validate Windows native capture, accessibility, input, interruption, and packaging on real Windows systems.
 3. Complete cross-platform feature parity and clearly state permission and display-server requirements.
 4. Expand end-to-end verification of multi-step tasks, cancellation, recovery, and confirmation paths.
@@ -194,4 +198,4 @@ Contributions should preserve the safety boundary, keep tests offline, avoid rea
 
 ## License and acknowledgements
 
-The repository includes an MIT license in [LICENSE](LICENSE). Its existing copyright notice credits **Freefall contributors**; that notice is retained to preserve the source's license and attribution. The current codebase and dependency manifests still carry upstream identifiers during the adaptation. Third-party components and their licenses remain governed by their respective projects; consult the dependency manifests and platform packaging files before redistribution. The optional Dexter pointer integration is not bundled and has separate Apache-2.0 terms, as described in the source project's documentation.
+The repository includes the original MIT license in [LICENSE](LICENSE), whose copyright notice credits **Freefall contributors**. This upstream attribution is retained unchanged. Third-party components and their licenses remain governed by their respective projects; consult the dependency manifests and platform packaging files before redistribution. The optional Dexter pointer integration is not bundled and has separate Apache-2.0 terms, as described by its project.

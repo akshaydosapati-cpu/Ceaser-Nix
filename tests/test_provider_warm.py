@@ -17,10 +17,10 @@ from websockets.asyncio.server import unix_serve
 import pytest
 from test_chatgpt_provider import STUB, _ignore_real_codex_install, jpeg_frame, send  # noqa: F401  (autouse fixture)
 
-from freefall.config import Config
-from freefall.providers import chatgpt
-from freefall.server import Hub
-from freefall.server import session as session_mod
+from ceaser_nix.config import Config
+from ceaser_nix.providers import chatgpt
+from ceaser_nix.server import Hub
+from ceaser_nix.server import session as session_mod
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
 

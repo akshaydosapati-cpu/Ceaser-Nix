@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from freefall import config
-from freefall.cli import main
+from ceaser_nix import config
+from ceaser_nix.cli import main
 
 
 def test_optional_default_config_files_may_be_absent(monkeypatch, tmp_path):
@@ -13,7 +13,7 @@ def test_optional_default_config_files_may_be_absent(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("kind", ["missing", "directory", "malformed"])
 def test_doctor_reports_explicit_config_errors_before_checking_permissions(kind, tmp_path, monkeypatch, capsys):
-    path = tmp_path / "freefall.toml"
+    path = tmp_path / "ceaser-nix.toml"
     if kind == "directory":
         path.mkdir()
     elif kind == "malformed":
@@ -22,7 +22,7 @@ def test_doctor_reports_explicit_config_errors_before_checking_permissions(kind,
     def unexpected_permission_check():
         pytest.fail("an invalid explicit config must stop before permission checks")
 
-    monkeypatch.setattr("freefall.cli._perm_checks", unexpected_permission_check)
+    monkeypatch.setattr("ceaser_nix.cli._perm_checks", unexpected_permission_check)
     assert main(["doctor", "--config", str(path)]) == 2
     captured = capsys.readouterr()
     assert str(path) in captured.err
@@ -32,7 +32,7 @@ def test_doctor_reports_explicit_config_errors_before_checking_permissions(kind,
 
 def test_explicit_config_expands_home(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("FREEFALL_MAX_TURNS", raising=False)
+    monkeypatch.delenv("CEASER_NIX_MAX_TURNS", raising=False)
     (tmp_path / "freefall-test.toml").write_text("max_turns = 29\n", encoding="utf-8")
     assert config.load_config("~/freefall-test.toml").max_turns == 29
 
@@ -40,9 +40,9 @@ def test_explicit_config_expands_home(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("env", "value"),
     [
-        ("FREEFALL_MAX_TURNS", "abc"),
-        ("FREEFALL_FPS", "fast"),
-        ("FREEFALL_DISPLAY", "main"),
+        ("CEASER_NIX_MAX_TURNS", "abc"),
+        ("CEASER_NIX_FPS", "fast"),
+        ("CEASER_NIX_DISPLAY", "main"),
     ],
 )
 def test_invalid_env_var_raises_config_error(env, value, monkeypatch, tmp_path):
@@ -54,14 +54,14 @@ def test_invalid_env_var_raises_config_error(env, value, monkeypatch, tmp_path):
 
 def test_cli_reports_invalid_env_var_cleanly(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(config, "CONFIG_PATHS", [tmp_path / "absent.toml"])
-    monkeypatch.setenv("FREEFALL_MAX_TURNS", "abc")
+    monkeypatch.setenv("CEASER_NIX_MAX_TURNS", "abc")
 
     assert main(["doctor"]) == 2
     captured = capsys.readouterr()
-    assert "FREEFALL_MAX_TURNS" in captured.err
+    assert "CEASER_NIX_MAX_TURNS" in captured.err
     assert captured.out == ""
 
     assert main(["notes", "--json"]) == 2
     captured = capsys.readouterr()
     payload = json.loads(captured.out)
-    assert "FREEFALL_MAX_TURNS" in payload["error"]
+    assert "CEASER_NIX_MAX_TURNS" in payload["error"]

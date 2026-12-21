@@ -1,6 +1,6 @@
 # Security
 
-Freefall can see your screen and, in `--live` mode, control your mouse and keyboard. Treat it like any tool with those powers.
+CEASER NIX can see your screen and, in live modes, control your mouse and keyboard. Treat it like any tool with those powers.
 
 ## Reporting a vulnerability
 

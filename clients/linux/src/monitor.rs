@@ -15,7 +15,7 @@
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Instant;
 
-use freefall_client_core::safety::{EVENT_TAG, UserEvent, UserEventKind};
+use ceaser_nix_client_core::safety::{EVENT_TAG, UserEvent, UserEventKind};
 
 /// XInput2 raw event types (XI2.h).
 pub const XI_RAW_KEY_PRESS: u16 = 13;
@@ -152,7 +152,7 @@ impl ChannelMonitor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freefall_client_core::safety::{Decision, InputArbiter};
+    use ceaser_nix_client_core::safety::{Decision, InputArbiter};
 
     #[test]
     fn raw_events_map_and_xtest_is_tagged() {

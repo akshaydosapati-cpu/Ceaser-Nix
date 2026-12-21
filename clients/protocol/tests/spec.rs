@@ -6,8 +6,8 @@
 
 use std::path::PathBuf;
 
-use freefall_protocol::brain::*;
-use freefall_protocol::{BRAIN_TO_CLIENT, CLIENT_TO_BRAIN};
+use ceaser_nix_protocol::brain::*;
+use ceaser_nix_protocol::{BRAIN_TO_CLIENT, CLIENT_TO_BRAIN};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};

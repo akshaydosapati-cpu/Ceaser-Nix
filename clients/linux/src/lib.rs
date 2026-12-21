@@ -1,4 +1,4 @@
-//! Freefall client for Linux.
+//! CEASER NIX client for Linux.
 //!
 //! The session, protocol, safety and privacy rules come from
 //! `freefall-client-core`. This crate adds the Linux backends:
@@ -48,16 +48,16 @@ pub mod pw;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
-use freefall_client_core::backend::Backends;
-use freefall_client_core::fakes;
-use freefall_client_core::privacy::TargetBinding;
-use freefall_client_core::protocol::Mode;
-use freefall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
-use freefall_client_core::session::UserMonitor;
+use ceaser_nix_client_core::backend::Backends;
+use ceaser_nix_client_core::fakes;
+use ceaser_nix_client_core::privacy::TargetBinding;
+use ceaser_nix_client_core::protocol::Mode;
+use ceaser_nix_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
+use ceaser_nix_client_core::session::UserMonitor;
 
 use crate::monitor::ChannelMonitor;
 
-pub const CLIENT_NAME: &str = "freefall-linux/0.1";
+pub const CLIENT_NAME: &str = "ceaser-nix-linux/0.1";
 
 /// Shown before the first frame: what is shared, with whom, and how to stop.
 pub fn disclosure(a: &Args) -> String {
@@ -66,7 +66,7 @@ pub fn disclosure(a: &Args) -> String {
         None => "your full screen (display 1)".into(),
     };
     format!(
-        "Freefall is sharing {what} with the brain at {} until this run ends. \
+        "CEASER NIX is sharing {what} with the brain at {} until this run ends. \
          Press Esc twice to stop everything (on Wayland: the stop shortcut you confirm).",
         a.brain
     )
@@ -148,9 +148,9 @@ pub fn real_backends(mode: Mode, private: Option<&str>) -> Result<Real, String> 
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use freefall_client_core::backend::{Accessibility, AxAction, Input};
-    use freefall_client_core::privacy::{AxNode, ProcessProbe};
-    use freefall_client_core::protocol::AxElement;
+    use ceaser_nix_client_core::backend::{Accessibility, AxAction, Input};
+    use ceaser_nix_client_core::privacy::{AxNode, ProcessProbe};
+    use ceaser_nix_client_core::protocol::AxElement;
 
     use crate::display::{self, DisplayServer};
     use crate::proc::ProcProbe;
@@ -277,7 +277,7 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use freefall_client_core::protocol::platform_of;
+    use ceaser_nix_client_core::protocol::platform_of;
 
     #[test]
     fn disclosure_platform_and_the_stop_monitor_rule() {
@@ -306,9 +306,9 @@ mod tests {
 
     #[test]
     fn a_dry_run_without_a_stop_monitor_keeps_running() {
-        use freefall_client_core::safety::Decision;
-        use freefall_client_core::transport::{Transport, mem_pair};
-        use freefall_client_core::{Client, ClientConfig};
+        use ceaser_nix_client_core::safety::Decision;
+        use ceaser_nix_client_core::transport::{Transport, mem_pair};
+        use ceaser_nix_client_core::{Client, ClientConfig};
         use std::time::Duration;
 
         // Wayland without GlobalShortcuts, or a cancelled bind dialog: no monitor.

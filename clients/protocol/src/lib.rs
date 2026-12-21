@@ -142,14 +142,14 @@ impl Mode {
 /// (ctrl shortcuts on Windows and Linux, cmd on macOS).
 pub const PLATFORMS: [&str; 3] = ["macos", "windows", "linux"];
 
-/// The platform a client binary declares, from its name: "freefall-windows/…"
-/// is windows, "freefall-linux/…" linux. Other names (tests) declare none and
+/// The platform a client binary declares, from its name: "ceaser-nix-windows/…"
+/// is windows, "ceaser-nix-linux/…" linux. Other names (tests) declare none and
 /// the brain assumes macOS.
 pub fn platform_of(client_name: &str) -> Option<&'static str> {
     let base = client_name.split('/').next().unwrap_or_default();
     match base {
-        "freefall-windows" => Some("windows"),
-        "freefall-linux" => Some("linux"),
+        "ceaser-nix-windows" => Some("windows"),
+        "ceaser-nix-linux" => Some("linux"),
         _ => None,
     }
 }
@@ -477,10 +477,10 @@ mod tests {
 
     #[test]
     fn platform_comes_from_the_client_binary() {
-        assert_eq!(platform_of("freefall-windows/0.1"), Some("windows"));
-        assert_eq!(platform_of("freefall-linux/0.1"), Some("linux"));
-        assert_eq!(platform_of("freefall-test/0.1"), None);
-        assert_eq!(platform_of("freefall-windows-evil/0.1"), None);
+        assert_eq!(platform_of("ceaser-nix-windows/0.1"), Some("windows"));
+        assert_eq!(platform_of("ceaser-nix-linux/0.1"), Some("linux"));
+        assert_eq!(platform_of("ceaser-nix-test/0.1"), None);
+        assert_eq!(platform_of("ceaser-nix-windows-evil/0.1"), None);
         assert!(PLATFORMS.contains(&"windows"));
     }
 

@@ -6,11 +6,11 @@
 //! posts system input through XTest (X11) or the RemoteDesktop portal
 //! (Wayland); both use the operations below.
 
-use freefall_client_core::backend::Input;
-use freefall_client_core::lines::Button;
-use freefall_client_core::plan::PlannedEvent;
-use freefall_client_core::privacy::TargetBinding;
-use freefall_client_core::protocol::Mode;
+use ceaser_nix_client_core::backend::Input;
+use ceaser_nix_client_core::lines::Button;
+use ceaser_nix_client_core::plan::PlannedEvent;
+use ceaser_nix_client_core::privacy::TargetBinding;
+use ceaser_nix_client_core::protocol::Mode;
 
 use crate::keysyms;
 

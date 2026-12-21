@@ -10,14 +10,14 @@ import pytest
 from brain_host import as_brain_host
 from ws_test_server import socket_dir, ws_connection
 
-from freefall import instant, platforms
-from freefall.brain.prompt import SYSTEM_PROMPT, GUIDE_PROMPT, system_prompt
-from freefall.commands import parse_line
-from freefall.config import Config
-from freefall.safety.gate import SafetyGate
-from freefall.server import Hub
-from freefall.server.dispatch import WireGate
-from freefall.server.session import PLATFORMS, Session
+from ceaser_nix import instant, platforms
+from ceaser_nix.brain.prompt import SYSTEM_PROMPT, GUIDE_PROMPT, system_prompt
+from ceaser_nix.commands import parse_line
+from ceaser_nix.config import Config
+from ceaser_nix.safety.gate import SafetyGate
+from ceaser_nix.server import Hub
+from ceaser_nix.server.dispatch import WireGate
+from ceaser_nix.server.session import PLATFORMS, Session
 from test_server import frame, send, until
 
 

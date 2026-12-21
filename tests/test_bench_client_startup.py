@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from freefall.bench_live import Bench
-from freefall.config import Config
+from ceaser_nix.bench_live import Bench
+from ceaser_nix.config import Config
 
 
 @pytest.fixture

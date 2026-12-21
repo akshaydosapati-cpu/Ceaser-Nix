@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=CEASER NIX
+Comment=Open-source computer-use agent: full screen by default, Private mode for one app
+Exec=AppRun
+Icon=ceaser_nix
+Terminal=true
+Categories=Utility;

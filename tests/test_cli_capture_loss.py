@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from freefall import cli, providers
-from freefall.act import backend
-from freefall.act.quartz import DryRunBackend
-from freefall.capture import backends, displays
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.telemetry import read_run
-from freefall.types import DisplayGeometry
+from ceaser_nix import cli, providers
+from ceaser_nix.act import backend
+from ceaser_nix.act.quartz import DryRunBackend
+from ceaser_nix.capture import backends, displays
+from ceaser_nix.config import Config
+from ceaser_nix.providers.fake import FakeProvider
+from ceaser_nix.telemetry import read_run
+from ceaser_nix.types import DisplayGeometry
 
 
 @pytest.mark.parametrize("when", ["startup", "between turns", "during turn"])

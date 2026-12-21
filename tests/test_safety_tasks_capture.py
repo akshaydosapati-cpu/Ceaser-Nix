@@ -5,14 +5,14 @@ import pytest
 from brain_host import as_brain_host
 from PIL import Image
 
-from freefall.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
-from freefall.capture.ring import FrameRing
-from freefall.commands import parse_line, quote
-from freefall.decide.fake import FakeDecider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.tasks import TaskStore
-from freefall.types import Frame
+from ceaser_nix.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
+from ceaser_nix.capture.ring import FrameRing
+from ceaser_nix.commands import parse_line, quote
+from ceaser_nix.decide.fake import FakeDecider
+from ceaser_nix.safety.gate import SafetyGate
+from ceaser_nix.safety.killswitch import KillSwitch
+from ceaser_nix.tasks import TaskStore
+from ceaser_nix.types import Frame
 
 
 def run(coro):
@@ -210,8 +210,8 @@ def test_ordinary_text_about_curl_and_shells_is_not_denied(platform, text):
 def test_downloaded_script_check_stays_fast_at_the_type_cap():
     # The deny check runs on every typed text up to MAX_TYPE_CHARS; inputs
     # built to make the scans restart from many places stay well under 50 ms.
-    from freefall.commands import MAX_TYPE_CHARS
-    from freefall.safety.gate import DENY_TEXT, normalize_for_deny
+    from ceaser_nix.commands import MAX_TYPE_CHARS
+    from ceaser_nix.safety.gate import DENY_TEXT, normalize_for_deny
 
     for unit in ("curl|&", "curl| a/", ". ", "sh$(", "sh <(", "sh =(", "eval `", "curl x | env ", "sh "):
         text = (unit * MAX_TYPE_CHARS)[:MAX_TYPE_CHARS]
@@ -287,8 +287,8 @@ def test_task_store(tmp_path):
 
 
 def test_run_logs_are_owner_only(tmp_path):
-    from freefall.clock import SessionClock
-    from freefall.telemetry import Telemetry, read_run
+    from ceaser_nix.clock import SessionClock
+    from ceaser_nix.telemetry import Telemetry, read_run
 
     t = Telemetry(tmp_path / "runs", SessionClock())
     t.event("x", text="typed secret")

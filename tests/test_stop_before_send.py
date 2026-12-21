@@ -19,20 +19,20 @@ import time
 
 import pytest
 
-from freefall.act.executor import Executor, ExecResult
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig
-from freefall.brain.loop import ANSWER_GRACE_S, RETURN_KEYCODES, ActionTiming
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.elements import parse_table
+from ceaser_nix.act.executor import Executor, ExecResult
+from ceaser_nix.act.quartz import DryRunBackend
+from ceaser_nix.brain import Brain, BrainConfig
+from ceaser_nix.brain.loop import ANSWER_GRACE_S, RETURN_KEYCODES, ActionTiming
+from ceaser_nix.capture.ring import FrameRing
+from ceaser_nix.clock import SessionClock
+from ceaser_nix.commands import parse_line
+from ceaser_nix.decide.fake import FakeDecider
+from ceaser_nix.elements import parse_table
 from coarse_clock import as_windows_clock
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import AX_FOCUS_FAILED, SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import Frame
+from ceaser_nix.providers.fake import FakeProvider
+from ceaser_nix.safety.gate import AX_FOCUS_FAILED, SafetyGate
+from ceaser_nix.safety.killswitch import KillSwitch
+from ceaser_nix.types import Frame
 
 from brain_host import as_brain_host
 from test_brain import DISPLAY
@@ -470,7 +470,7 @@ class LabelSession:
 
 @pytest.mark.parametrize("how", [None, "stop", "interrupt"])
 def test_a_stop_while_the_label_goes_out_posts_nothing(how):
-    from freefall.server.dispatch import WireSink
+    from ceaser_nix.server.dispatch import WireSink
 
     holder = {}
     brain, gate, _, ks = build()
@@ -490,8 +490,8 @@ def test_a_stop_while_the_label_goes_out_posts_nothing(how):
 
 
 def test_the_session_brain_gives_its_sink_the_stop_check():
-    from freefall.config import Config
-    from freefall.server.session import Session
+    from ceaser_nix.config import Config
+    from ceaser_nix.server.session import Session
 
     b = Session(Config(provider="fake", decider="fake")).brain()
     assert b.executor.stopping == b._stopping

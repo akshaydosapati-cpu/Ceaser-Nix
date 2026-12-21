@@ -12,25 +12,25 @@ from PIL import Image
 
 from ws_test_server import socket_dir, ws_connection, ws_endpoint
 
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig
-from freefall.capture.ring import FrameRing
-from freefall.cli import pointer_check
-from freefall.clock import SessionClock
-from freefall.commands import Command, Rejected, parse_line
-from freefall.config import Config, load_config
-from freefall.decide.fake import FakeDecider
-from freefall.point import PointerError, get_pointer, guard_for, pointer_url
-from freefall.point.dexter import DexterPointer, PointResult, cleartext_remote, probe
-from freefall.point.gestures import Gesture, Lane, classify
-from freefall.point.wire import Rect, WireError, decode
-from freefall.privacy import box_around
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.server.session import Session
-from freefall.types import Frame
+from ceaser_nix.act.executor import Executor
+from ceaser_nix.act.quartz import DryRunBackend
+from ceaser_nix.brain import Brain, BrainConfig
+from ceaser_nix.capture.ring import FrameRing
+from ceaser_nix.cli import pointer_check
+from ceaser_nix.clock import SessionClock
+from ceaser_nix.commands import Command, Rejected, parse_line
+from ceaser_nix.config import Config, load_config
+from ceaser_nix.decide.fake import FakeDecider
+from ceaser_nix.point import PointerError, get_pointer, guard_for, pointer_url
+from ceaser_nix.point.dexter import DexterPointer, PointResult, cleartext_remote, probe
+from ceaser_nix.point.gestures import Gesture, Lane, classify
+from ceaser_nix.point.wire import Rect, WireError, decode
+from ceaser_nix.privacy import box_around
+from ceaser_nix.providers.fake import FakeProvider
+from ceaser_nix.safety.gate import SafetyGate
+from ceaser_nix.safety.killswitch import KillSwitch
+from ceaser_nix.server.session import Session
+from ceaser_nix.types import Frame
 from brain_host import as_brain_host
 
 
@@ -382,8 +382,8 @@ def test_pointer_lines_cannot_nest_a_point():
 def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
     """A point line in background mode: each pointer line gets a cmd id, the
     gate and a computer.commands round trip in background mode; nothing else."""
-    from freefall.server import Hub
-    from freefall.server.session import HEADER
+    from ceaser_nix.server import Hub
+    from ceaser_nix.server.session import HEADER
 
     pointer = ScriptedPointer(["move 150 100", "click 200 150"])
     monkeypatch.setattr(Session, "pointer", lambda self: pointer if self.target_app else None)
@@ -479,8 +479,8 @@ def empty_config(tmp_path):
 
 
 def test_pointer_config_and_url_rules(monkeypatch, empty_config):
-    monkeypatch.setenv("FREEFALL_POINTER", "dexter")
-    monkeypatch.setenv("FREEFALL_DEXTER_URL", "ws://127.0.0.1:8770/ws")
+    monkeypatch.setenv("CEASER_NIX_POINTER", "dexter")
+    monkeypatch.setenv("CEASER_NIX_DEXTER_URL", "ws://127.0.0.1:8770/ws")
     cfg = load_config(empty_config)
     assert pointer_url(cfg.pointer, cfg) == "ws://127.0.0.1:8770/ws"
     assert pointer_url("dexter:wss://gpu.example:443/ws", cfg) == "wss://gpu.example:443/ws"
@@ -500,7 +500,7 @@ def test_pointer_config_and_url_rules(monkeypatch, empty_config):
 
 
 def test_url_errors_never_print_a_secret():
-    from freefall.point.dexter import check_url
+    from ceaser_nix.point.dexter import check_url
 
     at = chr(64)
     bad = [
@@ -529,7 +529,7 @@ def test_remote_cleartext_needs_an_explicit_opt_in(monkeypatch, empty_config):
         pointer_url("dexter:ws://10.0.0.5:8765/ws", cfg)
     with pytest.raises(PointerError, match="unencrypted"):
         pointer_url("dexter:ws://gpu.example:8765/ws", cfg)
-    monkeypatch.setenv("FREEFALL_DEXTER_ALLOW_CLEARTEXT", "1")
+    monkeypatch.setenv("CEASER_NIX_DEXTER_ALLOW_CLEARTEXT", "1")
     cfg = load_config(empty_config)
     assert cfg.dexter_allow_cleartext is True
     assert pointer_url("dexter:ws://10.0.0.5:8765/ws", cfg) == "ws://10.0.0.5:8765/ws"
@@ -539,7 +539,7 @@ def test_doctor_pointer_check():
     line, fix = pointer_check(Config())
     assert line.startswith("off") and fix is None
     line, fix = pointer_check(Config(pointer="dexter"))
-    assert "MISCONFIGURED" in line and "FREEFALL_DEXTER_URL" in fix
+    assert "MISCONFIGURED" in line and "CEASER_NIX_DEXTER_URL" in fix
 
     async def up(url, key):
         return "model dexter-1-0.8b, 30 Hz, handshake 4 ms"
@@ -569,7 +569,7 @@ def test_probe_handshake_sends_no_frames():
 
 
 def test_mcp_point_tool_quotes_the_instruction():
-    from freefall.mcp import build
+    from ceaser_nix.mcp import build
 
     class Bridge:
         async def call(self, op, **args):

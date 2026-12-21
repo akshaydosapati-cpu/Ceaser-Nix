@@ -13,13 +13,13 @@ import re
 
 import pytest
 
-from freefall.brain.prompt import DRAW_IN_APP, system_prompt
-from freefall.commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.server.session import Session
-from freefall.types import Frame
-from freefall.decide.fake import FakeDecider
+from ceaser_nix.brain.prompt import DRAW_IN_APP, system_prompt
+from ceaser_nix.commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
+from ceaser_nix.config import Config
+from ceaser_nix.providers.fake import FakeProvider
+from ceaser_nix.server.session import Session
+from ceaser_nix.types import Frame
+from ceaser_nix.decide.fake import FakeDecider
 from test_brain import _live as _brain_live
 from test_brain import _screen_moves_after_each_action
 

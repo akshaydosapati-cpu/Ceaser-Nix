@@ -1,3 +1,3 @@
 fn main() {
-    std::process::exit(freefall_linux::main());
+    std::process::exit(ceaser_nix_linux::main());
 }

@@ -8,13 +8,13 @@ import json
 import httpx
 import pytest
 
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.providers import get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.redact import error_text
-from freefall.server.session import failure_message
-from freefall.types import Frame
+from ceaser_nix.brain import RunResult
+from ceaser_nix.config import Config
+from ceaser_nix.providers import get_provider
+from ceaser_nix.providers.base import Message, ProviderError
+from ceaser_nix.redact import error_text
+from ceaser_nix.server.session import failure_message
+from ceaser_nix.types import Frame
 
 import test_brain
 

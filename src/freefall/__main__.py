@@ -1,3 +1,6 @@
-from freefall.cli import main
+"""Compatibility entry point for ``python -m freefall``."""
 
-raise SystemExit(main())
+from ceaser_nix.cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())
