@@ -1,24 +1,22 @@
-# Developer 2 branch progress: M01
+# Developer 2 Branch Progress
 
-## Task
+| Task | Status | Evidence / blocker | Commit |
+| --- | --- | --- | --- |
+| SVC-01 Windows audio capture/playback adapter | IN PROGRESS | Audio and voice service contracts, bounded fake capture/playback, cancellation and malformed-format tests are implemented. Native hardware API remains blocked because shared manifest/API changes require Developer 1 coordination. | None |
+| SVC-02 Windows protected credential service | IMPLEMENTED | Fake-store CRUD, secret redaction and account validation implemented. DPAPI-backed per-user file store is implemented behind `cfg(windows)`; verification is limited to source because an MSVC linker is unavailable in this environment. | None |
+| SVC-03 Native consent/privacy enforcement | IMPLEMENTED | Fail-closed fake privacy and consent services cover recipient/scope/media invalidation, expiry and revocation. Test-only grant fixtures do not compile in release builds. | None |
+| SVC-04 Emergency stop and physical interruption | IMPLEMENTED | Interrupt service reuses the existing `InputArbiter`, Esc-twice, tagged agent input, monitor-loss, idempotent stop and fail-safe tests are implemented; real global hooks remain opt-in. | None |
 
-M01 - Production-safe mocks (P0)
+## Native engine validation
 
-## Status
+- Graphics Capture 0x80070424 investigation is recorded in the branch evidence: an interactive MSVC session with `GraphicsCaptureSession.IsSupported=True` successfully captured a 1920x1080 JPEG frame.
+- Capture error reporting preserves original HRESULT values.
+- Privacy, consent, private capture, monitor binding and full-screen behavior are unchanged or fail closed.
 
-IMPLEMENTED
+## M01 validation evidence
 
-## Evidence
-
-- `cargo test --locked --manifest-path clients/Cargo.toml -p ceaser-nix-client-core safety::tests::modes_gate_commands` passed: 1 passed, 0 failed.
-- `cargo test --locked --manifest-path clients/Cargo.toml -p ceaser-nix-windows --lib` passed: 50 passed, 0 failed.
-- Python: focused consent/live tests passed: 4 passed, 0 failed.
-- Real Drive is denied by Rust and Python mode gates.
-- Real Live providers are denied when no verified grant exists.
+- `cargo test --locked --manifest-path clients/Cargo.toml -p ceaser-nix-client-core safety::tests::modes_gate_commands`: passed.
+- `cargo test --locked --manifest-path clients/Cargo.toml -p ceaser-nix-windows --lib`: 50 or the merged branch's current suite must pass before verification.
+- Focused Python consent/live tests passed: 4 tests.
+- Real Drive and real Live remain denied without an authorized server-issued grant.
 - `--fake` is unavailable unless the Windows `test-fakes` feature is enabled.
-- Fake consent grant fixtures are compiled only under Rust test builds and fake sinks remain isolated.
-
-## Limitations
-
-- No server-issued Drive/Live grant implementation was added; Drive and real Live therefore remain disabled.
-- Swift test/runtime execution was not available in this Windows environment.

@@ -1,74 +1,138 @@
-use std::time::{Duration, Instant};
+use super::privacy::{CaptureScope, WindowIdentity};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConsentDecision {
-    Granted,
-    Denied,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaKind {
+    Screen,
+    Audio,
+    Window,
+    DesktopInput,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConsentRequest {
-    pub media: &'static str,
-    pub scope: &'static str,
-    pub recipient: String,
-    pub purpose: &'static str,
+pub struct Disclosure {
+    pub media: Vec<MediaKind>,
+    pub scope: CaptureScope,
+    pub destination: String,
+    pub mode: String,
+    pub purpose: String,
+    pub version: u32,
 }
 
-#[derive(Debug, Clone)]
-pub struct ConsentGrant {
-    request: ConsentRequest,
-    expires: Instant,
-    revoked: bool,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsentDecision {
+    Granted(u64),
+    Denied,
+    Cancelled,
 }
 
-impl Default for ConsentGrant {
-    fn default() -> Self {
-        ConsentGrant {
-            request: ConsentRequest {
-                media: "none",
-                scope: "none",
-                recipient: String::new(),
-                purpose: "none",
-            },
-            expires: Instant::now(),
-            revoked: true,
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsentError {
+    Unavailable,
+    InvalidDisclosure,
+    Revoked,
 }
 
-#[derive(Debug, Default)]
-pub struct ConsentService {
-    active: Option<ConsentGrant>,
+pub trait ConsentService {
+    fn request(&mut self, disclosure: Disclosure) -> Result<ConsentDecision, ConsentError>;
+    fn covers(&self, disclosure: &Disclosure) -> bool;
+    fn revoke(&mut self);
 }
 
-impl ConsentService {
-    pub fn request(&mut self, request: ConsentRequest) -> ConsentDecision {
-        let grant = self.active.as_ref();
-        match grant {
-            Some(grant) if !grant.revoked && Instant::now() < grant.expires && grant.request == request => {
-                ConsentDecision::Granted
-            }
-            _ => ConsentDecision::Denied,
-        }
-    }
+#[derive(Default)]
+pub struct DenyingConsentService {
+    grants: Vec<(Disclosure, u64)>,
+}
 
-    pub fn revoke(&mut self) {
-        if let Some(grant) = self.active.as_mut() {
-            grant.revoked = true;
-        }
+impl DenyingConsentService {
+    pub fn deny() -> Self {
+        Self::default()
     }
 
     #[cfg(test)]
-    pub(crate) fn test_fixture(request: ConsentRequest, ttl: Duration) -> ConsentGrant {
-        ConsentGrant {
-            request,
-            expires: Instant::now() + ttl,
-            revoked: false,
+    pub fn grant_for_tests(disclosure: Disclosure) -> (Self, u64) {
+        let mut service = Self::default();
+        let id = 1;
+        service.grants.push((disclosure, id));
+        (service, id)
+    }
+}
+
+impl ConsentService for DenyingConsentService {
+    fn request(&mut self, disclosure: Disclosure) -> Result<ConsentDecision, ConsentError> {
+        if disclosure.destination.trim().is_empty()
+            || disclosure.media.is_empty()
+            || disclosure.purpose.trim().is_empty()
+        {
+            return Err(ConsentError::InvalidDisclosure);
+        }
+        Ok(ConsentDecision::Denied)
+    }
+
+    fn covers(&self, disclosure: &Disclosure) -> bool {
+        self.grants.iter().any(|(grant, _)| {
+            grant.destination == disclosure.destination
+                && grant.scope == disclosure.scope
+                && grant.media == disclosure.media
+                && grant.mode == disclosure.mode
+                && grant.purpose == disclosure.purpose
+                && grant.version == disclosure.version
+        })
+    }
+
+    fn revoke(&mut self) {
+        self.grants.clear();
+    }
+}
+
+pub fn window_scope(hwnd: isize) -> CaptureScope {
+    CaptureScope::Target(WindowIdentity::Hwnd(hwnd))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn disclosure() -> Disclosure {
+        Disclosure {
+            media: vec![MediaKind::Screen],
+            scope: CaptureScope::Screen,
+            destination: "local-brain".into(),
+            mode: "dry-run".into(),
+            purpose: "task".into(),
+            version: 1,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn install_test_fixture(&mut self, grant: ConsentGrant) {
-        self.active = Some(grant);
+    #[test]
+    fn default_consent_denies_and_revoke_is_persistent() {
+        let mut service = DenyingConsentService::deny();
+        let disclosure = disclosure();
+        assert_eq!(service.request(disclosure.clone()).unwrap(), ConsentDecision::Denied);
+        assert_eq!(service.request(disclosure.clone()).unwrap(), ConsentDecision::Denied);
+        assert!(!service.covers(&disclosure));
+
+        let (mut granted, id) = DenyingConsentService::grant_for_tests(disclosure.clone());
+        assert_eq!(id, 1);
+        assert_eq!(granted.request(disclosure.clone()).unwrap(), ConsentDecision::Denied);
+        assert!(granted.covers(&disclosure));
+        granted.revoke();
+        assert!(!granted.covers(&disclosure));
+        assert_eq!(granted.request(disclosure).unwrap(), ConsentDecision::Denied);
+    }
+
+    #[test]
+    fn malformed_disclosure_is_rejected() {
+        let mut service = DenyingConsentService::deny();
+        assert_eq!(
+            service.request(Disclosure {
+                media: vec![],
+                scope: CaptureScope::Screen,
+                destination: "".into(),
+                mode: "dry-run".into(),
+                purpose: "".into(),
+                version: 1,
+            }),
+            Err(ConsentError::InvalidDisclosure)
+        );
     }
 }
