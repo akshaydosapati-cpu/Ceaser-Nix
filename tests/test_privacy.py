@@ -38,6 +38,23 @@ def test_frame_guard_checks_window_rects_and_fails_closed():
     assert not FrameGuard([])(jpeg(app_only))  # no window rects: nothing passes
 
 
+def test_real_live_provider_is_denied_without_a_verified_grant(monkeypatch):
+    import asyncio
+
+    from ceaser_nix.config import Config
+    from ceaser_nix.server.session import Session
+
+    async def run():
+        s = Session(Config(provider="fake:scripted", decider="local", grounder="", live_provider="gemini-live:test"))
+        with pytest.raises(ValueError, match="explicit app consent"):
+            await s.live_start()
+        assert s.live is None
+        return s
+
+    s = asyncio.run(run())
+    assert s.live is None
+
+
 def test_tripped_guard_ends_live_and_refuses_a_new_one():
     import asyncio
 

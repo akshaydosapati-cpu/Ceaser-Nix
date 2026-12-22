@@ -7,7 +7,6 @@ import Testing
     @MainActor @Test func stopPendingPlanningBeforeTheFirstCommand() {
         var cfg = SessionConfig()
         cfg.mode = .drive
-        cfg.driveConsent = true
         cfg.captureEnabled = false
         let session = ClientSession(config: cfg)
         session.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": "Thinking"]))

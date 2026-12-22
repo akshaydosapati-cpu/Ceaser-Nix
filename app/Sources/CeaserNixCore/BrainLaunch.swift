@@ -32,10 +32,10 @@ public enum BrainLaunch {
 
     /// The mode a session really gets. The Demo model is always a dry run (its
     /// script would click and type blindly) or Guide (which never acts), and
-    /// Drive needs consent.
+    /// Drive remains disabled until a server-issued scoped grant exists.
     public static func effectiveMode(requested: InputMode, provider name: String, driveConsent: Bool) -> InputMode {
         if provider(named: name).scripted { return requested == .guide ? .guide : .dryRun }
-        if requested == .drive && !driveConsent { return .background }
+        if requested == .drive { return .background }
         return requested
     }
 

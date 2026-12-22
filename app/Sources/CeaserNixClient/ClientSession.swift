@@ -6,7 +6,6 @@ public struct SessionConfig {
     public var brainURL = URL(string: CeaserNix.defaultBrainURL)!
     /// Background (acting, pointer untouched) by default; Dry-run on request.
     public var mode: InputMode = .background
-    public var driveConsent = false
     public var targetApp: String?
     /// `screen` (default): stream the whole display. `app`: Private mode.
     public var captureMode: CaptureMode = .defaultMode
@@ -142,7 +141,7 @@ public final class ClientSession {
         guard !stopped else { return nil }
         if command.mode == InputMode.dryRun.rawValue { return simulation }
         guard command.mode == config.mode.rawValue,
-              config.mode != .drive || config.driveConsent else { return nil }
+              config.mode != .drive else { return nil }
         return executor
     }
 
@@ -299,7 +298,6 @@ public final class ClientSession {
                                    capture: config.captureMode, confirmations: config.confirmations, capabilities: capabilities)
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
-            o["drive_consent"] = .bool(config.driveConsent)
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
@@ -646,7 +644,6 @@ public final class ClientSession {
         lastState = coarse
         var data = (try? JSONValue.from(s)) ?? [:]
         if case .object(var o) = data {
-            o["drive_consent"] = .bool(config.driveConsent)
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))

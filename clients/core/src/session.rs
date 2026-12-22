@@ -26,7 +26,6 @@ pub struct ClientConfig {
     pub client_name: String,
     pub mode: Mode,
     pub scope: CaptureScope,
-    pub drive_consent: bool,
     pub confirm: ConfirmPolicy,
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
@@ -39,7 +38,6 @@ impl ClientConfig {
             client_name: client_name.to_string(),
             mode: Mode::DryRun,
             scope: CaptureScope::FullScreen { display: 1 },
-            drive_consent: false,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
         }
@@ -165,7 +163,9 @@ impl<T: Transport> Client<T> {
             },
             target_app,
             capabilities,
-            drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            // Drive has no public grant in the client: it remains disabled
+            // until a server-issued, scoped grant is wired into the session.
+            drive_consent: None,
             platform: self.cfg.platform.clone(),
         };
         self.send(ev::SESSION_CREATE, &create)?;
@@ -419,7 +419,7 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "noop" }));
         }
         let target = self.binding();
-        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
+        safety::check_mode(self.cfg.mode, c.mode, target.is_some())?;
         if line.is_element() {
             return self.run_element(c, &line);
         }
@@ -634,7 +634,7 @@ impl<T: Transport> Client<T> {
             held,
             frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
             pointer,
-            drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            drive_consent: None,
         };
         self.send(ev::CLIENT_STATE, &state)
     }

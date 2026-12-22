@@ -24,12 +24,14 @@ pub mod background;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod services;
 pub mod uia;
 pub mod winlist;
 
 #[cfg(windows)]
 pub mod win;
 
+#[cfg(feature = "test-fakes")]
 use ceaser_nix_client_core::fakes;
 use ceaser_nix_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
 
@@ -62,10 +64,21 @@ pub fn main() -> i32 {
         }
     };
     let print = |line: String| println!("{line}");
+    #[cfg(not(feature = "test-fakes"))]
+    if a.fake {
+        eprintln!("--fake is unavailable in release/default builds");
+        return 2;
+    }
+    #[cfg(feature = "test-fakes")]
     let result = if a.fake {
         let backends = fakes::backends(a.private.as_ref().map(|_| FAKE_TARGET)).0;
         runner::run_with_output(CLIENT_NAME, &a, backends, RunHooks::fake(), print)
     } else {
+        eprintln!("{}", disclosure(&a));
+        real(&a, print)
+    };
+    #[cfg(not(feature = "test-fakes"))]
+    let result = {
         eprintln!("{}", disclosure(&a));
         real(&a, print)
     };

@@ -67,8 +67,8 @@ import Testing
         }
         #expect(BrainLaunch.provider(named: "Demo").scripted)
         #expect(BrainLaunch.providers.filter(\.scripted).map(\.name) == ["Demo"])
-        // Real models keep the requested mode; Drive still needs consent.
-        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI", driveConsent: true) == .drive)
+        // Real models keep the requested mode; Drive is disabled without a server-issued grant.
+        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI", driveConsent: true) == .background)
         #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI", driveConsent: false) == .background)
         #expect(BrainLaunch.effectiveMode(requested: .background, provider: "Local", driveConsent: false) == .background)
         #expect(BrainLaunch.effectiveMode(requested: .dryRun, provider: "Gemini", driveConsent: true) == .dryRun)

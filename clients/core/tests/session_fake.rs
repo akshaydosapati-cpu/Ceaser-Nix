@@ -440,7 +440,6 @@ fn drive_session() -> (Client<MemTransport>, Brain, FakeHandles) {
     let (backends, handles) = fakes::backends(None);
     let mut cfg = ClientConfig::new("ceaser-nix-test/0.1");
     cfg.mode = Mode::Drive;
-    cfg.drive_consent = true;
     let mut brain = Brain(brain_end);
     brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
     let mut c = Client::new(cfg, client_end, backends);

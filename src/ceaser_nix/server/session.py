@@ -371,7 +371,9 @@ class Session:
         ):
             raise ValueError("invalid display")
         self.modes = MODES.intersection(modes) | {"dry-run"}
-        self.consent = data.get("drive_consent") is True
+        # Do not trust a client-supplied boolean. There is no server-issued
+        # Drive grant on this protocol, so Drive remains denied by default.
+        self.consent = False
         self.mode = data.get("mode", "dry-run")
         self.validate_mode(self.mode)
         if data.get("displays"):
@@ -633,9 +635,11 @@ class Session:
                 self.state.pop("ax_focus", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
+                # client.state updates are not a consent authority. Ignore even
+                # a malformed or fabricated drive_consent value.
                 if "drive_consent" in d:
-                    self.consent = d["drive_consent"] is True
-                    if not self.consent and self.mode == "drive":
+                    self.consent = False
+                    if self.mode == "drive":
                         await self.stop()
                         self.mode = "dry-run"
             case "computer.command.results":
@@ -1091,6 +1095,20 @@ class Session:
         if provider is not None and not isinstance(provider, str):
             raise ValueError("invalid live provider")
         spec = provider or cfg.live_provider
+        if not isinstance(spec, str) or not spec.strip():
+            await self.emit("live.state", on=False, provider="unknown", error="invalid live provider")
+            raise ValueError("invalid live provider")
+        # Real Live providers require a future server-issued media grant.
+        # Fake providers are offline fixtures and never construct network
+        # backends or leave fake transport boundaries.
+        if not spec.startswith("fake:"):
+            await self.emit(
+                "live.state",
+                on=False,
+                provider=redact(spec),
+                error="Live mode requires an explicit, verified media grant",
+            )
+            raise ValueError("live mode requires explicit app consent")
         if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
             # Live streams the microphone to its model; "voice stays on this
             # Mac" (stt = whisper-local) rules that out, so refuse in code.
