@@ -10,6 +10,7 @@ fn main() {
 
 #[cfg(windows)]
 mod app {
+    use serde::{Deserialize, Serialize};
     use std::{
         ffi::c_void,
         io::{BufRead, BufReader},
@@ -28,6 +29,8 @@ mod app {
     use windows::{
         Win32::{
             Foundation::{CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+            Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+            Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW},
             System::JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                 JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -35,7 +38,11 @@ mod app {
             },
             System::LibraryLoader::GetModuleHandleW,
             UI::{
-                Input::KeyboardAndMouse::EnableWindow,
+                HiDpi::GetDpiForWindow,
+                Input::KeyboardAndMouse::{
+                    EnableWindow, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, SetFocus, UnregisterHotKey,
+                    VK_SPACE,
+                },
                 Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW},
                 WindowsAndMessaging::*,
             },
@@ -54,8 +61,40 @@ mod app {
     const TRAY_HIDE: usize = 109;
     const TRAY_QUIT: usize = 110;
     const RESTART_BRAIN: usize = 111;
+    const TRAY_STATUS: usize = 112;
+    const TRAY_SETTINGS: usize = 113;
+    const TRAY_STOP: usize = 114;
+    const TRAY_RESTART: usize = 115;
+    const OVERLAY: usize = 116;
+    const SETTINGS_SAVE: usize = 120;
+    const SETTINGS_CANCEL: usize = 121;
+    const SETTINGS_LABEL: usize = 122;
+    const PROVIDER_SPEC: usize = 123;
+    const SETTINGS_HELP: usize = 124;
+    const VOICE_DEMO: usize = 125;
+    const VOICE_CANCEL: usize = 126;
+    const PRIVACY: usize = 127;
+    const EDIT_SET_SELECTION: u32 = 0x00B1;
+    const HOTKEY_ASSISTANT: i32 = 1;
     const TIMER: usize = 1;
     const TRAY_CALLBACK: u32 = WM_APP + 1;
+
+    const APPLE_REFERENCE_UNIX_OFFSET: f64 = 978_307_200.0;
+
+    #[derive(Clone, Debug, Deserialize, Serialize)]
+    struct HistoryRecord {
+        id: String,
+        run: Option<String>,
+        title: String,
+        state: String,
+        started: f64,
+        ended: Option<f64>,
+        mode: String,
+        #[serde(default)]
+        notes: Vec<String>,
+        #[serde(default)]
+        steps: Vec<serde_json::Value>,
+    }
 
     struct State {
         input: isize,
@@ -74,10 +113,17 @@ mod app {
         task_running: bool,
         brain_ready: bool,
         current_task: Option<String>,
-        history: Vec<String>,
+        current_history_id: Option<String>,
+        history: Vec<HistoryRecord>,
+        history_file_error: Option<String>,
         cancelled: Arc<AtomicBool>,
         client: PathBuf,
         tray_added: bool,
+        overlay: bool,
+        normal_rect: windows::Win32::Foundation::RECT,
+        hotkey_registered: bool,
+        settings_visible: bool,
+        voice_state: usize,
     }
     static STATE: OnceLock<Mutex<Option<State>>> = OnceLock::new();
 
@@ -133,6 +179,7 @@ mod app {
             return Err(format!("Windows engine missing beside app: {}", client.display()));
         }
         let (tx, events) = mpsc::channel();
+        let (history, history_file_error) = load_history();
         let brain = Arc::new(Mutex::new(None));
         let task = Arc::new(Mutex::new(None));
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -155,12 +202,22 @@ mod app {
             task_running: false,
             brain_ready: false,
             current_task: None,
-            history: Vec::new(),
+            current_history_id: None,
+            history,
+            history_file_error,
             cancelled: Arc::new(AtomicBool::new(false)),
             client,
             tray_added: false,
+            overlay: false,
+            normal_rect: windows::Win32::Foundation::RECT::default(),
+            hotkey_registered: false,
+            settings_visible: false,
+            voice_state: 5,
         });
         unsafe {
+            let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+                windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            );
             let module = GetModuleHandleW(None).map_err(|e| e.to_string())?;
             let class = w!("CeaserNixDesktopWindow");
             let wc = WNDCLASSW {
@@ -187,11 +244,28 @@ mod app {
                 None,
             )
             .map_err(|e| format!("could not create desktop window: {e}"))?;
+            let shortcut_ok = RegisterHotKey(
+                Some(hwnd),
+                HOTKEY_ASSISTANT,
+                MOD_ALT | MOD_CONTROL | MOD_NOREPEAT,
+                VK_SPACE.0 as u32,
+            )
+            .is_ok();
+            if let Some(s) = state().lock().unwrap().as_mut() {
+                s.hotkey_registered = shortcut_ok;
+            }
+            if !shortcut_ok {
+                show(
+                    hwnd,
+                    "Ctrl+Alt+Space is already registered by Windows or another app. Use the tray icon to open CEASER NIX.",
+                );
+            }
             let starter = start_brain(brain, tx, shutdown, job);
             if let Some(s) = state().lock().unwrap().as_mut() {
                 s.brain_start = Some(starter);
             }
             add_tray(hwnd);
+            run_first_launch_setup(hwnd);
             let _ = SetTimer(Some(hwnd), TIMER, 120, None);
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).into() {
@@ -201,6 +275,29 @@ mod app {
         }
         cleanup();
         Ok(())
+    }
+
+    fn run_first_launch_setup(hwnd: HWND) {
+        let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else {
+            return;
+        };
+        let config_exists = home.join(".config\\ceaser-nix\\config.toml").is_file();
+        if config_exists || std::env::var_os("CEASER_NIX_PROVIDER").is_some() {
+            return;
+        }
+        let answer = unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                w!(
+                    "Welcome to CEASER NIX. The local brain runs on this computer; requests may be sent to the provider you configure. Provider credentials stay in environment variables. Each screen-sharing task asks before sharing the primary display, and this app currently uses dry-run only. Voice and Drive mode are unavailable. Set up a provider and model now?"
+                ),
+                w!("CEASER NIX first launch"),
+                MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON1,
+            )
+        };
+        if answer == IDYES {
+            open_settings(hwnd);
+        }
     }
 
     fn control(
@@ -252,17 +349,31 @@ mod app {
                     let stop = control(hwnd, w!("BUTTON"), w!("Stop"), 0, STOP, 144, 112, 72, 30);
                     control(hwnd, w!("BUTTON"), w!("Settings"), 0, SETTINGS, 224, 112, 80, 30);
                     control(hwnd, w!("BUTTON"), w!("History"), 0, HISTORY, 312, 112, 80, 30);
+                    control(hwnd, w!("BUTTON"), w!("Float"), 0, OVERLAY, 400, 112, 70, 30);
                     control(
                         hwnd,
                         w!("BUTTON"),
                         w!("Restart brain"),
                         0,
                         RESTART_BRAIN,
-                        400,
-                        112,
-                        88,
+                        16,
+                        566,
+                        110,
                         30,
                     );
+                    control(hwnd, w!("BUTTON"), w!("Voice demo"), 0, VOICE_DEMO, 136, 566, 94, 30);
+                    control(
+                        hwnd,
+                        w!("BUTTON"),
+                        w!("Cancel voice"),
+                        0,
+                        VOICE_CANCEL,
+                        238,
+                        566,
+                        94,
+                        30,
+                    );
+                    control(hwnd, w!("BUTTON"), w!("Privacy"), 0, PRIVACY, 340, 566, 82, 30);
                     let status = control(
                         hwnd,
                         w!("STATIC"),
@@ -293,6 +404,7 @@ mod app {
                         s.stop = stop.0 as isize;
                         let _ = EnableWindow(stop, false);
                         let _ = EnableWindow(run, false);
+                        let _ = GetWindowRect(hwnd, &mut s.normal_rect);
                     }
                     LRESULT(0)
                 }
@@ -303,6 +415,12 @@ mod app {
                         SETTINGS => open_settings(hwnd),
                         RESTART_BRAIN => restart_brain(),
                         HISTORY => show_history(hwnd),
+                        OVERLAY => toggle_overlay(hwnd),
+                        VOICE_DEMO => advance_voice_demo(),
+                        VOICE_CANCEL => stop_voice_demo(),
+                        PRIVACY => show_privacy(hwnd),
+                        SETTINGS_SAVE => save_settings(hwnd),
+                        SETTINGS_CANCEL => close_settings(hwnd),
                         TRAY_OPEN => show_window(hwnd),
                         TRAY_HIDE => {
                             let _ = ShowWindow(hwnd, SW_HIDE);
@@ -310,7 +428,45 @@ mod app {
                         TRAY_QUIT => {
                             let _ = DestroyWindow(hwnd);
                         }
+                        TRAY_SETTINGS => open_settings(hwnd),
+                        TRAY_STOP => stop_task(),
+                        TRAY_RESTART => restart_brain(),
+                        TRAY_STATUS => {}
                         _ => {}
+                    }
+                    LRESULT(0)
+                }
+                WM_HOTKEY if wp.0 as i32 == HOTKEY_ASSISTANT => {
+                    if IsWindowVisible(hwnd).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    } else {
+                        if !state().lock().unwrap().as_ref().is_some_and(|s| s.overlay) {
+                            toggle_overlay(hwnd);
+                        }
+                        show_window(hwnd);
+                    }
+                    LRESULT(0)
+                }
+                WM_DPICHANGED => {
+                    if lp.0 != 0 {
+                        let suggested = *(lp.0 as *const windows::Win32::Foundation::RECT);
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            suggested.left,
+                            suggested.top,
+                            suggested.right - suggested.left,
+                            suggested.bottom - suggested.top,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                        let overlay = state().lock().unwrap().as_ref().is_some_and(|s| s.overlay);
+                        layout_controls(hwnd, overlay);
+                    }
+                    LRESULT(0)
+                }
+                WM_DISPLAYCHANGE => {
+                    if state().lock().unwrap().as_ref().is_some_and(|s| s.overlay) {
+                        position_overlay(hwnd);
                     }
                     LRESULT(0)
                 }
@@ -327,8 +483,12 @@ mod app {
                     LRESULT(0)
                 }
                 WM_CLOSE => {
-                    let tray = state().lock().unwrap().as_ref().is_some_and(|s| s.tray_added);
-                    if tray {
+                    let can_reopen = state()
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .is_some_and(|s| s.tray_added || s.hotkey_registered);
+                    if can_reopen {
                         let _ = ShowWindow(hwnd, SW_HIDE);
                     } else {
                         let _ = DestroyWindow(hwnd);
@@ -337,6 +497,7 @@ mod app {
                 }
                 WM_DESTROY => {
                     remove_tray(hwnd);
+                    let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ASSISTANT);
                     let _ = KillTimer(Some(hwnd), TIMER);
                     PostQuitMessage(0);
                     LRESULT(0)
@@ -404,6 +565,7 @@ mod app {
         }
         s.task_running = true;
         s.current_task = Some(text.clone());
+        begin_history(s, &text);
         s.cancelled.store(false, Ordering::SeqCst);
         unsafe {
             let _ = EnableWindow(HWND(s.run as *mut c_void), false);
@@ -515,42 +677,473 @@ mod app {
         }
     }
 
+    fn toggle_overlay(hwnd: HWND) {
+        let Some((enable, rect)) = (|| {
+            let mut guard = state().lock().ok()?;
+            let s = guard.as_mut()?;
+            let enable = !s.overlay;
+            if enable {
+                let _ = unsafe { GetWindowRect(hwnd, &mut s.normal_rect) };
+            }
+            s.overlay = enable;
+            Some((enable, s.normal_rect))
+        })() else {
+            return;
+        };
+        unsafe {
+            if enable {
+                let _ = SetWindowLongPtrW(
+                    hwnd,
+                    GWL_EXSTYLE,
+                    GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW.0 as isize,
+                );
+                for id in [SETTINGS, HISTORY, RESTART_BRAIN, VOICE_DEMO, VOICE_CANCEL, PRIVACY] {
+                    let _ = ShowWindow(dialog_item(hwnd, id), SW_HIDE);
+                }
+                layout_controls(hwnd, true);
+                position_overlay(hwnd);
+            } else {
+                let _ = SetWindowLongPtrW(
+                    hwnd,
+                    GWL_EXSTYLE,
+                    GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & !(WS_EX_TOOLWINDOW.0 as isize),
+                );
+                layout_controls(hwnd, false);
+                for id in [SETTINGS, HISTORY, RESTART_BRAIN, VOICE_DEMO, VOICE_CANCEL, PRIVACY] {
+                    let _ = ShowWindow(dialog_item(hwnd, id), SW_SHOW);
+                }
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_NOTOPMOST),
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            let _ = SetFocus(Some(dialog_item(hwnd, INPUT)));
+        }
+    }
+
+    fn scale(hwnd: HWND, value: i32) -> i32 {
+        unsafe { value * GetDpiForWindow(hwnd) as i32 / 96 }
+    }
+
+    fn place(hwnd: HWND, id: usize, x: i32, y: i32, width: i32, height: i32) {
+        unsafe {
+            let _ = SetWindowPos(
+                dialog_item(hwnd, id),
+                None,
+                scale(hwnd, x),
+                scale(hwnd, y),
+                scale(hwnd, width),
+                scale(hwnd, height),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    fn layout_controls(hwnd: HWND, overlay: bool) {
+        unsafe {
+            let label = if overlay { w!("Expand") } else { w!("Float") };
+            let _ = SetWindowTextW(dialog_item(hwnd, OVERLAY), label);
+        }
+        if overlay {
+            place(hwnd, INPUT, 16, 16, 348, 48);
+            place(hwnd, RUN, 16, 76, 100, 30);
+            place(hwnd, STOP, 122, 76, 62, 30);
+            place(hwnd, OVERLAY, 190, 76, 92, 30);
+            place(hwnd, STATUS, 16, 114, 348, 28);
+            place(hwnd, OUTPUT, 16, 148, 348, 78);
+        } else {
+            place(hwnd, INPUT, 16, 16, 472, 88);
+            place(hwnd, RUN, 16, 112, 120, 30);
+            place(hwnd, STOP, 144, 112, 72, 30);
+            place(hwnd, SETTINGS, 224, 112, 80, 30);
+            place(hwnd, HISTORY, 312, 112, 80, 30);
+            place(hwnd, OVERLAY, 400, 112, 70, 30);
+            place(hwnd, RESTART_BRAIN, 16, 566, 110, 30);
+            place(hwnd, VOICE_DEMO, 136, 566, 94, 30);
+            place(hwnd, VOICE_CANCEL, 238, 566, 94, 30);
+            place(hwnd, PRIVACY, 340, 566, 82, 30);
+            place(hwnd, STATUS, 16, 150, 472, 28);
+            place(hwnd, OUTPUT, 16, 184, 472, 380);
+        }
+    }
+
+    fn position_overlay(hwnd: HWND) {
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let mut x = scale(hwnd, 16);
+            let mut y = scale(hwnd, 16);
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                x = info.rcWork.right - scale(hwnd, 412);
+                y = info.rcWork.top + scale(hwnd, 16);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                scale(hwnd, 396),
+                scale(hwnd, 270),
+                SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
+    fn dialog_item(hwnd: HWND, id: usize) -> HWND {
+        unsafe { GetDlgItem(Some(hwnd), id as i32).unwrap_or_default() }
+    }
+
     fn show_history(hwnd: HWND) {
         let guard = state().lock().unwrap();
         let Some(s) = guard.as_ref() else { return };
-        let body = if s.history.is_empty() {
-            "No completed tasks in this app session yet. This list is temporary and clears when the app closes."
-                .to_string()
-        } else {
-            format!(
-                "Recent tasks from this app session (temporary):\n\n{}",
-                s.history
-                    .iter()
-                    .rev()
-                    .take(20)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            )
-        };
+        let body = history_body(&s.history, s.history_file_error.as_deref());
         drop(guard);
         show(hwnd, &body);
     }
 
+    fn history_body(history: &[HistoryRecord], error: Option<&str>) -> String {
+        if let Some(error) = error {
+            format!("Task history is read-only because its file could not be read or written safely.\n\n{error}")
+        } else if history.is_empty() {
+            "No task history yet. Completed and active dry-run tasks will appear here.".to_string()
+        } else {
+            format!(
+                "Recent tasks (saved locally in the macOS-compatible history.json format):\n\n{}",
+                history
+                    .iter()
+                    .take(20)
+                    .map(|record| {
+                        let result = record.notes.iter().take(8).cloned().collect::<Vec<_>>().join("\n");
+                        if result.is_empty() {
+                            format!("[{}] {}", record.state, record.title)
+                        } else {
+                            format!("[{}] {}\n{}", record.state, record.title, result)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            )
+        }
+    }
+
+    fn advance_voice_demo() {
+        const STATES: [&str; 6] = ["Connecting", "Listening", "Transcript", "Speaking", "Stopped", "Failed"];
+        let mut guard = state().lock().unwrap();
+        let Some(s) = guard.as_mut() else { return };
+        s.voice_state = (s.voice_state + 1) % STATES.len();
+        let name = STATES[s.voice_state];
+        set_status(
+            s,
+            &format!("Simulated voice UI state: {name}. No microphone or audio service is used."),
+        );
+        append(
+            s,
+            if name == "Transcript" {
+                "Simulated transcript: fixture words only; no audio was recorded or sent."
+            } else if name == "Speaking" {
+                "Simulated speaking state only; no playback was started."
+            } else {
+                name
+            },
+        );
+    }
+
+    fn stop_voice_demo() {
+        if let Some(s) = state().lock().unwrap().as_mut() {
+            s.voice_state = 4;
+            set_status(s, "Voice demo stopped. No microphone was opened.");
+        }
+    }
+
+    fn show_privacy(hwnd: HWND) {
+        let active = state().lock().unwrap().as_ref().is_some_and(|s| s.task_running);
+        show(
+            hwnd,
+            &format!(
+                "Current task privacy contract\n\nMedia: primary display image for each task.\nScope: primary display.\nDestination: local CEASER NIX brain and the configured provider for that task.\nMode: dry-run; the client does not post mouse or keyboard actions.\nConsent: a Yes/No prompt appears before each screen-sharing task. No persistent grant is stored.\nRevocation: Stop ends the active task{}; no service-enforced persistent consent is integrated yet. Drive mode is unavailable.",
+                if active { "" } else { " (there is no active task now)" }
+            ),
+        );
+    }
+
+    fn history_path() -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("CEASER NIX\\history.json"))
+    }
+
+    fn load_history() -> (Vec<HistoryRecord>, Option<String>) {
+        let Some(path) = history_path() else {
+            return (Vec::new(), Some("LOCALAPPDATA is unavailable.".into()));
+        };
+        load_history_file(&path)
+    }
+
+    fn load_history_file(path: &std::path::Path) -> (Vec<HistoryRecord>, Option<String>) {
+        let data = match std::fs::read(path) {
+            Ok(data) => data,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), None),
+            Err(error) => return (Vec::new(), Some(format!("Could not read {}: {error}", path.display()))),
+        };
+        match serde_json::from_slice::<Vec<HistoryRecord>>(&data) {
+            Ok(mut records) => {
+                records.truncate(200);
+                (records, None)
+            }
+            Err(error) => (Vec::new(), Some(format!("Could not read {}: {error}", path.display()))),
+        }
+    }
+
+    fn save_history(s: &mut State) {
+        if s.history_file_error.is_some() {
+            return;
+        }
+        let Some(path) = history_path() else {
+            s.history_file_error = Some("LOCALAPPDATA is unavailable.".into());
+            return;
+        };
+        let result = write_history_file(&path, &s.history);
+        if let Err(error) = result {
+            s.history_file_error = Some(format!("Could not save {}: {error}", path.display()));
+        }
+    }
+
+    fn write_history_file(path: &std::path::Path, records: &[HistoryRecord]) -> std::io::Result<()> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| std::io::Error::other("history path has no parent"))?;
+        std::fs::create_dir_all(parent)?;
+        let tmp = parent.join("history.json.tmp");
+        let data = serde_json::to_vec_pretty(records).map_err(std::io::Error::other)?;
+        std::fs::write(&tmp, data)?;
+        replace_file(&tmp, path)
+    }
+
+    fn replace_file(source: &std::path::Path, destination: &std::path::Path) -> std::io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            MoveFileExW(
+                PCWSTR(source.as_ptr()),
+                PCWSTR(destination.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|error| std::io::Error::other(error.to_string()))
+    }
+
+    fn now_apple_time() -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+            - APPLE_REFERENCE_UNIX_OFFSET
+    }
+
+    fn begin_history(s: &mut State, title: &str) {
+        let now = now_apple_time();
+        let id = format!("windows-{}-{}", std::process::id(), now.to_bits());
+        let session = format!("windows-{}", std::process::id());
+        s.history.insert(
+            0,
+            HistoryRecord {
+                id: id.clone(),
+                run: Some(format!("{session}/{id}")),
+                title: title.to_string(),
+                state: "active".into(),
+                started: now,
+                ended: None,
+                mode: "dry-run".into(),
+                notes: Vec::new(),
+                steps: Vec::new(),
+            },
+        );
+        s.history.truncate(200);
+        s.current_history_id = Some(id);
+        save_history(s);
+    }
+
+    fn finish_history(s: &mut State, state: &str) {
+        if let Some(id) = s.current_history_id.take()
+            && let Some(record) = s.history.iter_mut().find(|record| record.id == id)
+        {
+            record.state = state.into();
+            record.ended = Some(now_apple_time());
+        }
+        save_history(s);
+    }
+
+    fn record_history_output(s: &mut State, line: &str) {
+        let Some(id) = s.current_history_id.as_ref() else {
+            return;
+        };
+        let Some(record) = s.history.iter_mut().find(|record| &record.id == id) else {
+            return;
+        };
+        if record.notes.len() < 8 {
+            let mut note = line.to_string();
+            if note.chars().count() > 500 {
+                note = note.chars().take(500).collect();
+            }
+            record.notes.push(note);
+        }
+    }
+
+    #[cfg(test)]
+    mod history_tests {
+        use super::{HistoryRecord, history_body, write_history_file};
+
+        fn unique_dir(label: &str) -> std::path::PathBuf {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            std::env::temp_dir().join(format!("ceaser-nix-{label}-{}-{nonce}", std::process::id()))
+        }
+
+        #[test]
+        fn history_record_uses_the_existing_mac_json_shape() {
+            let record = HistoryRecord {
+                id: "windows-test-1".into(),
+                run: Some("windows-test/windows-test-1".into()),
+                title: "Test a task".into(),
+                state: "done".into(),
+                started: 12.5,
+                ended: Some(13.5),
+                mode: "dry-run".into(),
+                notes: vec![],
+                steps: vec![],
+            };
+            let json = serde_json::to_value(&record).expect("history serializes");
+            assert_eq!(json["started"], 12.5);
+            assert_eq!(json["ended"], 13.5);
+            assert_eq!(json["state"], "done");
+            let decoded: HistoryRecord = serde_json::from_value(json).expect("history deserializes");
+            assert_eq!(decoded.title, "Test a task");
+            assert!(decoded.steps.is_empty());
+        }
+
+        #[test]
+        fn history_replaces_an_existing_file_and_keeps_the_newest_value() {
+            let dir = unique_dir("history-replace-test");
+            let path = dir.join("history.json");
+            let make_record = |title: &str| HistoryRecord {
+                id: "test".into(),
+                run: None,
+                title: title.into(),
+                state: "done".into(),
+                started: 1.0,
+                ended: Some(2.0),
+                mode: "dry-run".into(),
+                notes: vec![],
+                steps: vec![],
+            };
+            write_history_file(&path, &[make_record("First")]).expect("initial history write");
+            write_history_file(&path, &[make_record("Second")]).expect("replace existing history");
+            let content = std::fs::read(&path).expect("history file exists");
+            let records: Vec<HistoryRecord> = serde_json::from_slice(&content).expect("history parses");
+            assert_eq!(records[0].title, "Second");
+            std::fs::remove_dir_all(dir).expect("test history directory cleanup");
+        }
+
+        #[test]
+        fn previous_tasks_and_output_load_from_the_persistent_file() {
+            let dir = unique_dir("history-load-test");
+            let path = dir.join("history.json");
+            let record = HistoryRecord {
+                id: "seed-1".into(),
+                run: Some("session/seed-1".into()),
+                title: "Previous fixture task".into(),
+                state: "done".into(),
+                started: 123.0,
+                ended: Some(124.0),
+                mode: "dry-run".into(),
+                notes: vec!["Fixture result was stored.".into()],
+                steps: vec![],
+            };
+            write_history_file(&path, &[record]).expect("write initial record");
+            let (loaded, error) = super::load_history_file(&path);
+            assert!(error.is_none());
+            assert_eq!(loaded.len(), 1);
+            assert_eq!(loaded[0].title, "Previous fixture task");
+            assert_eq!(loaded[0].notes, ["Fixture result was stored."]);
+            std::fs::remove_dir_all(dir).expect("test history directory cleanup");
+        }
+
+        #[test]
+        fn corrupt_history_is_reported_without_replacing_the_file() {
+            let dir = unique_dir("history-corrupt-test");
+            let path = dir.join("history.json");
+            std::fs::create_dir_all(&dir).expect("create test directory");
+            std::fs::write(&path, b"not-json").expect("write invalid history");
+            let (loaded, error) = super::load_history_file(&path);
+            assert!(loaded.is_empty());
+            assert!(error.is_some());
+            assert_eq!(std::fs::read(&path).expect("original history remains"), b"not-json");
+            std::fs::remove_dir_all(dir).expect("test history directory cleanup");
+        }
+
+        #[test]
+        fn history_view_renders_previous_task_state_and_result() {
+            let record = HistoryRecord {
+                id: "seed-2".into(),
+                run: None,
+                title: "Find the report".into(),
+                state: "done".into(),
+                started: 10.0,
+                ended: Some(11.0),
+                mode: "dry-run".into(),
+                notes: vec!["The report is in Downloads.".into()],
+                steps: vec![],
+            };
+            let text = history_body(&[record], None);
+            assert!(text.contains("[done] Find the report"));
+            assert!(text.contains("The report is in Downloads."));
+        }
+
+        #[test]
+        fn history_view_handles_empty_and_corrupt_storage_states() {
+            assert!(history_body(&[], None).contains("No task history yet"));
+            let error = history_body(&[], Some("invalid JSON"));
+            assert!(error.contains("read-only"));
+            assert!(error.contains("invalid JSON"));
+        }
+    }
+
     fn restart_brain() {
-        let (slot, tx, shutdown, job, previous) = {
+        let (slot, tx, shutdown, job, previous, old_owned) = {
             let mut guard = state().lock().unwrap();
             let Some(s) = guard.as_mut() else { return };
             if s.task_running {
                 set_status(s, "Stop the active task before restarting the local brain.");
                 return;
             }
-            if s.brain_ready {
-                set_status(s, "Local brain is already ready.");
-                return;
-            }
             if s.brain_start.as_ref().is_some_and(|worker| !worker.is_finished()) {
                 set_status(s, "Local brain startup is still in progress.");
+                return;
+            }
+            let was_ready = s.brain_ready;
+            let old_owned = {
+                let mut child = s.brain.lock().unwrap();
+                if child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none()) {
+                    child.take()
+                } else {
+                    let _ = child.take();
+                    None
+                }
+            };
+            if was_ready && old_owned.is_none() {
+                set_status(
+                    s,
+                    "Connected to a brain started outside this app. Restart it from its own console or service.",
+                );
                 return;
             }
             let previous = s.brain_start.take();
@@ -565,12 +1158,18 @@ mod app {
                 s.shutdown.clone(),
                 s.job.clone(),
                 previous,
+                old_owned,
             )
         };
         if let Some(previous) = previous {
             let _ = previous.join();
         }
-        let starter = start_brain(slot, tx, shutdown, job);
+        let starter = thread::spawn(move || {
+            if let Some(child) = old_owned {
+                stop_owned(child);
+            }
+            let _ = start_brain(slot, tx, shutdown, job).join();
+        });
         if let Some(s) = state().lock().unwrap().as_mut() {
             s.brain_start = Some(starter);
         }
@@ -590,10 +1189,17 @@ mod app {
             data.hIcon = icon;
             let tip: Vec<u16> = "CEASER NIX".encode_utf16().chain(Some(0)).collect();
             data.szTip[..tip.len()].copy_from_slice(&tip);
-            if Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
-                if let Some(s) = state().lock().unwrap().as_mut() {
-                    s.tray_added = true;
-                }
+            let added = Shell_NotifyIconW(NIM_ADD, &data).as_bool();
+            if let Some(s) = state().lock().unwrap().as_mut() {
+                s.tray_added = added;
+                append(
+                    s,
+                    if added {
+                        "System tray icon registered."
+                    } else {
+                        "System tray icon unavailable; Ctrl+Alt+Space can still reopen the assistant."
+                    },
+                );
             }
         }
     }
@@ -617,8 +1223,33 @@ mod app {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
             };
-            let _ = AppendMenuW(menu, MF_STRING, TRAY_OPEN, w!("Open CEASER NIX"));
-            let _ = AppendMenuW(menu, MF_STRING, TRAY_HIDE, w!("Hide"));
+            let (ready, active) = state()
+                .lock()
+                .ok()
+                .and_then(|s| s.as_ref().map(|s| (s.brain_ready, s.task_running)))
+                .unwrap_or((false, false));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING | MF_GRAYED,
+                TRAY_STATUS,
+                if ready {
+                    w!("Brain: connected")
+                } else {
+                    w!("Brain: unavailable")
+                },
+            );
+            let _ = AppendMenuW(menu, MF_STRING, TRAY_OPEN, w!("Open assistant"));
+            let _ = AppendMenuW(menu, MF_STRING, TRAY_HIDE, w!("Hide assistant"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(menu, MF_STRING, TRAY_SETTINGS, w!("Settings"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING | if active { MF_ENABLED } else { MF_GRAYED },
+                TRAY_STOP,
+                w!("Stop active task"),
+            );
+            let _ = AppendMenuW(menu, MF_STRING, TRAY_RESTART, w!("Restart brain"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, TRAY_QUIT, w!("Quit"));
             let mut pt = windows::Win32::Foundation::POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -739,26 +1370,360 @@ mod app {
         false
     }
     fn open_settings(hwnd: HWND) {
+        if state().lock().unwrap().as_ref().is_some_and(|s| s.settings_visible) {
+            return;
+        }
+        if state().lock().unwrap().as_ref().is_some_and(|s| s.overlay) {
+            toggle_overlay(hwnd);
+        }
         let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else {
             show(hwnd, "USERPROFILE was not set; cannot open settings.");
             return;
         };
         let dir = home.join(".config\\ceaser-nix");
         let path = dir.join("config.toml");
-        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| {
-            if path.exists() {
-                Ok(())
-            } else {
-                std::fs::write(
-                    &path,
-                    "# CEASER NIX settings. Keep provider keys in environment variables.\n",
-                )
+        if let Some(s) = state().lock().unwrap().as_mut() {
+            unsafe {
+                let _ = GetWindowRect(hwnd, &mut s.normal_rect);
             }
-        }) {
-            show(hwnd, &format!("Could not create settings file: {e}"));
-            return;
+            s.settings_visible = true;
         }
-        let _ = Command::new("notepad.exe").arg(path).spawn();
+        let provider = current_provider_spec(&path);
+        unsafe {
+            for id in [
+                INPUT,
+                RUN,
+                STOP,
+                SETTINGS,
+                HISTORY,
+                OVERLAY,
+                RESTART_BRAIN,
+                VOICE_DEMO,
+                VOICE_CANCEL,
+                PRIVACY,
+                OUTPUT,
+            ] {
+                let _ = ShowWindow(dialog_item(hwnd, id), SW_HIDE);
+            }
+            if dialog_item(hwnd, SETTINGS_LABEL).0.is_null() {
+                let _ = control(
+                    hwnd,
+                    w!("STATIC"),
+                    w!("Provider and model (vendor:model)"),
+                    0,
+                    SETTINGS_LABEL,
+                    16,
+                    32,
+                    472,
+                    24,
+                );
+                let _ = control(
+                    hwnd,
+                    w!("EDIT"),
+                    w!(""),
+                    0x0080_0000 | 0x0000_0080,
+                    PROVIDER_SPEC,
+                    16,
+                    64,
+                    472,
+                    34,
+                );
+                let _ = control(
+                    hwnd,
+                    w!("STATIC"),
+                    w!(
+                        "Supported vendors include Gemini, OpenAI, Anthropic, OpenRouter, DeepSeek, Ollama, ChatGPT and fake. No provider request is made here."
+                    ),
+                    0x0000_0100,
+                    SETTINGS_HELP,
+                    16,
+                    110,
+                    472,
+                    68,
+                );
+                let _ = control(
+                    hwnd,
+                    w!("BUTTON"),
+                    w!("Save and restart brain"),
+                    0,
+                    SETTINGS_SAVE,
+                    16,
+                    278,
+                    170,
+                    32,
+                );
+                let _ = control(hwnd, w!("BUTTON"), w!("Cancel"), 0, SETTINGS_CANCEL, 200, 278, 90, 32);
+            }
+            let field = dialog_item(hwnd, PROVIDER_SPEC);
+            let encoded: Vec<u16> = provider.encode_utf16().chain(Some(0)).collect();
+            let _ = SetWindowTextW(field, PCWSTR(encoded.as_ptr()));
+            let env_override = std::env::var_os("CEASER_NIX_PROVIDER").is_some();
+            set_status(
+                state().lock().unwrap().as_ref().expect("app state"),
+                if env_override {
+                    "CEASER_NIX_PROVIDER overrides the saved provider. Credentials stay in environment variables."
+                } else {
+                    "Credentials stay in environment variables and are never written to this file. Provider connectivity is not checked here."
+                },
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                scale(hwnd, 520),
+                scale(hwnd, 380),
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            for id in [
+                SETTINGS_LABEL,
+                PROVIDER_SPEC,
+                SETTINGS_HELP,
+                SETTINGS_SAVE,
+                SETTINGS_CANCEL,
+            ] {
+                let _ = ShowWindow(dialog_item(hwnd, id), SW_SHOW);
+            }
+            let _ = SetFocus(Some(field));
+            let length = GetWindowTextLengthW(field).max(0) as usize;
+            let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                field,
+                EDIT_SET_SELECTION,
+                Some(WPARAM(length)),
+                Some(LPARAM(length as isize)),
+            );
+        }
+    }
+
+    fn close_settings(hwnd: HWND) {
+        let rect = {
+            let mut guard = state().lock().unwrap();
+            let Some(s) = guard.as_mut() else { return };
+            s.settings_visible = false;
+            s.normal_rect
+        };
+        unsafe {
+            for id in [
+                SETTINGS_LABEL,
+                PROVIDER_SPEC,
+                SETTINGS_HELP,
+                SETTINGS_SAVE,
+                SETTINGS_CANCEL,
+            ] {
+                let _ = ShowWindow(dialog_item(hwnd, id), SW_HIDE);
+            }
+            layout_controls(hwnd, false);
+            for id in [
+                INPUT,
+                RUN,
+                STOP,
+                SETTINGS,
+                HISTORY,
+                OVERLAY,
+                RESTART_BRAIN,
+                VOICE_DEMO,
+                VOICE_CANCEL,
+                PRIVACY,
+                OUTPUT,
+            ] {
+                let _ = ShowWindow(dialog_item(hwnd, id), SW_SHOW);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_NOTOPMOST),
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+        if let Some(s) = state().lock().unwrap().as_ref() {
+            set_status(
+                s,
+                if s.brain_ready {
+                    "Local brain ready."
+                } else {
+                    "Local brain unavailable."
+                },
+            );
+        }
+    }
+
+    fn save_settings(hwnd: HWND) {
+        let field = dialog_item(hwnd, PROVIDER_SPEC);
+        let length = unsafe { GetWindowTextLengthW(field) }.max(0) as usize;
+        let mut chars = vec![0u16; length + 1];
+        let count = unsafe { GetWindowTextW(field, &mut chars) }.max(0) as usize;
+        let spec = String::from_utf16_lossy(&chars[..count]).trim().to_string();
+        match save_provider_spec(&spec) {
+            Ok(()) => {
+                close_settings(hwnd);
+                if std::env::var_os("CEASER_NIX_PROVIDER").is_some() {
+                    if let Some(s) = state().lock().unwrap().as_ref() {
+                        set_status(
+                            s,
+                            "Provider saved, but CEASER_NIX_PROVIDER overrides it. Remove that environment variable to use the saved provider.",
+                        );
+                    }
+                } else {
+                    restart_brain();
+                }
+            }
+            Err(error) => {
+                if let Some(s) = state().lock().unwrap().as_ref() {
+                    set_status(s, &error);
+                }
+            }
+        }
+    }
+
+    fn current_provider_spec(path: &std::path::Path) -> String {
+        if let Some(value) = std::env::var_os("CEASER_NIX_PROVIDER") {
+            if let Some(value) = value.to_str() {
+                return value.to_string();
+            }
+        }
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| top_level_provider(&text))
+            .unwrap_or_else(|| "openrouter:google/gemini-3.1-flash-lite".into())
+    }
+
+    fn top_level_provider(text: &str) -> Option<String> {
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                break;
+            }
+            if let Some(value) = line.strip_prefix("provider") {
+                if let Some(value) = value.trim_start().strip_prefix('=') {
+                    let value = value.trim().split('#').next()?.trim();
+                    return value.strip_prefix('"')?.strip_suffix('"').map(str::to_string);
+                }
+            }
+        }
+        None
+    }
+
+    fn validate_provider_spec(spec: &str) -> Result<(), String> {
+        let Some((vendor, model)) = spec.split_once(':') else {
+            return Err("Enter a provider spec such as gemini:gemini-2.5-flash.".into());
+        };
+        let vendor = vendor.trim().to_ascii_lowercase();
+        let vendors = [
+            "openai",
+            "openai-responses",
+            "openai-realtime",
+            "realtime",
+            "anthropic",
+            "claude",
+            "gemini",
+            "google",
+            "gemini-live",
+            "gemini-computer-use",
+            "openrouter",
+            "deepseek",
+            "vercel",
+            "openai-compatible",
+            "ollama",
+            "lmstudio",
+            "vllm",
+            "chatgpt",
+            "codex",
+            "fake",
+        ];
+        if !vendors.contains(&vendor.as_str()) {
+            return Err("That provider name is not supported by this brain build.".into());
+        }
+        let model = model.trim();
+        if model.is_empty() && !["fake", "chatgpt", "codex"].contains(&vendor.as_str()) {
+            return Err("Enter a model after the provider name.".into());
+        }
+        if model
+            .chars()
+            .any(|c| !(c.is_ascii_alphanumeric() || "._/-:+".contains(c)))
+        {
+            return Err("Model names may use letters, numbers, dot, underscore, slash, colon, plus and hyphen.".into());
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod settings_tests {
+        use super::{top_level_provider, validate_provider_spec};
+
+        #[test]
+        fn provider_settings_accept_supported_specs_and_reject_injection() {
+            assert!(validate_provider_spec("gemini:gemini-2.5-flash").is_ok());
+            assert!(validate_provider_spec("ollama:qwen2.5:7b").is_ok());
+            assert!(validate_provider_spec("unknown:model").is_err());
+            assert!(validate_provider_spec("gemini:model\"\napi_key='x'").is_err());
+        }
+
+        #[test]
+        fn reads_only_the_top_level_provider_key() {
+            let config = "provider = \"gemini:gemini-2.5-flash\"\n[brain]\nprovider = \"other:model\"";
+            assert_eq!(top_level_provider(config).as_deref(), Some("gemini:gemini-2.5-flash"));
+        }
+    }
+
+    fn save_provider_spec(spec: &str) -> Result<(), String> {
+        validate_provider_spec(spec)?;
+        let home = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .ok_or("USERPROFILE is unavailable")?;
+        let dir = home.join(".config\\ceaser-nix");
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).map_err(|error| format!("Could not create config directory: {error}"))?;
+        let old = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return Err("The existing config could not be read; it was not changed.".into()),
+        };
+        let new_line = format!("provider = \"{spec}\"\n");
+        let mut lines = Vec::new();
+        let mut replaced = false;
+        let mut in_table = false;
+        for line in old.lines() {
+            if line.trim_start().starts_with('[') {
+                in_table = true;
+            }
+            let is_provider =
+                !in_table && line.split('=').next().is_some_and(|key| key.trim() == "provider") && line.contains('=');
+            if is_provider {
+                if !replaced {
+                    lines.push(new_line.trim_end().to_string());
+                    replaced = true;
+                }
+            } else {
+                lines.push(line.to_string());
+            }
+        }
+        if !replaced {
+            lines.insert(0, new_line.trim_end().to_string());
+        }
+        let text = format!("{}\n", lines.join("\n"));
+        let tmp = dir.join("config.toml.tmp");
+        std::fs::write(&tmp, text).map_err(|error| format!("Could not write provider config: {error}"))?;
+        let python = find_python().ok_or("Python was not found; the provider setting was not saved")?;
+        let output = Command::new(python)
+            .args([
+                "-I",
+                "-c",
+                "import sys,tomllib; tomllib.loads(open(sys.argv[1], encoding='utf-8-sig').read())",
+            ])
+            .arg(&tmp)
+            .output()
+            .map_err(|_| "Could not validate config with the existing Python runtime".to_string())?;
+        if !output.status.success() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(
+                "Existing config is invalid TOML. It was not replaced; correct it in the config file first.".into(),
+            );
+        }
+        replace_file(&tmp, &path).map_err(|error| format!("Could not replace provider config: {error}"))?;
+        Ok(())
     }
     fn poll_events() {
         let mut g = state().lock().unwrap();
@@ -768,11 +1733,8 @@ mod app {
         while let Ok(line) = s.events.try_recv() {
             if line == "!done" {
                 s.task_running = false;
-                if let Some(task) = s.current_task.take() {
-                    s.history.push(format!("ended before completion: {task}"));
-                    if s.history.len() > 100 {
-                        s.history.remove(0);
-                    }
+                if s.current_task.take().is_some() {
+                    finish_history(s, "stopped");
                 }
                 unsafe {
                     let _ = EnableWindow(HWND(s.run as *mut c_void), true);
@@ -798,21 +1760,14 @@ mod app {
             }
             if line == "Task completed." || line.starts_with("Task ended") {
                 set_status(s, &line);
-                if let Some(task) = s.current_task.take() {
-                    let outcome = if line == "Task completed." {
-                        "completed"
-                    } else {
-                        "did not complete"
-                    };
-                    s.history.push(format!("{outcome}: {task}"));
-                    if s.history.len() > 100 {
-                        s.history.remove(0);
-                    }
+                if s.current_task.take().is_some() {
+                    finish_history(s, if line == "Task completed." { "done" } else { "stopped" });
                 }
             }
             if line.starts_with("Brain:") {
                 continue;
             }
+            record_history_output(s, &line);
             append(s, &line);
         }
         let exited = {

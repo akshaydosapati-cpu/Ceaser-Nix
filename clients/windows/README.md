@@ -8,10 +8,16 @@ loopback when needed, connects tasks through the existing Windows client and
 shows task output in a native window. It currently exposes dry-run only and
 asks before each task uses the configured screen path. Run stays disabled until
 the local brain is ready. The app reports a lost local connection and offers a
-brain restart action. Closing the window hides it to the tray; choose Quit from
-the tray menu to shut down the brain started by this app. History currently
-shows tasks completed during the current app session and clears on exit; it
-does not display or modify the brain's persisted memory.
+brain restart action. Closing hides the window when the tray or global shortcut
+is available; Quit from the tray shuts down the brain started by this app. A
+compact topmost mode uses the same input, task and connection state. Ctrl+Alt+
+Space toggles assistant visibility when the OS grants the registration.
+
+Task history is read from and written to `%LOCALAPPDATA%\CEASER NIX\history.json`
+in the existing macOS-compatible TaskRecord format. The history view shows up
+to 20 tasks and a bounded amount of task output; the file retains at most 200
+records. The brain's memory is separate and is not displayed or modified by
+this shell.
 
 Windows SDK and the MSVC developer environment are required. From the
 repository root, build both native executables with:
@@ -33,10 +39,17 @@ Provider choices and non-secret settings continue to use the brain's existing
 configuration; provider credentials belong in the provider's environment
 variable and are not saved by this shell.
 
-The desktop shell is still under implementation. It does not yet provide the
-macOS overlay, first-run onboarding, native settings/provider panes, persistent
-history or memory inspection, voice UI, global activation shortcuts, or
-service-enforced consent. Drive mode remains unavailable. A debug-only local
+On first launch, when neither a provider config nor `CEASER_NIX_PROVIDER` is
+present, the app offers a welcome/setup prompt and can open provider settings.
+The prompt repeats until one of those settings exists.
+
+The desktop shell is still under implementation. Provider/model settings are
+available in a native editor for the existing `~/.config/ceaser-nix/config.toml`;
+provider keys are not collected or stored by the shell. The voice demo cycles
+synthetic UI states only and never accesses audio devices. The privacy view
+describes the per-task prompt and Stop behavior; service-enforced grants,
+revocation and memory inspection are not implemented. Drive mode remains
+unavailable. A debug-only local
 UI test mode can use synthetic fixture input; release builds ignore that mode.
 See [`../../docs/WINDOWS_FEATURE_PARITY.md`](../../docs/WINDOWS_FEATURE_PARITY.md)
 for the current feature mapping and verification boundary.

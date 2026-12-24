@@ -306,6 +306,8 @@ name = "ceaser-nix-windows"
 version = "0.2.0"
 dependencies = [
  "ceaser-nix-client-core",
+ "serde",
+ "serde_json",
  "windows",
 ]
 
