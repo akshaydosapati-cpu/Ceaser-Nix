@@ -53,6 +53,7 @@ final class FakeInputs: AudioInputListing {
     @Test func privateModeInsertInDriveIsRefusedOffTheSharedApp() async throws {
         var config = SessionConfig()
         config.mode = .drive
+        config.driveConsent = false
         config.targetApp = "NoSuchApp-CeaserNixTests"
         config.flyToTargets = false
         let s = ClientSession(config: config)

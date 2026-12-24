@@ -175,12 +175,18 @@ def test_consent_confirmation_and_revocation(monkeypatch):
             await send(ws, "client.state", drive_consent=True)
             await send(ws, "bad")
             await until(ws, "error")
-            with pytest.raises(ValueError):
-                await s.call("set_mode", mode="drive")
+            await s.call("set_mode", mode="drive")
+            work = asyncio.create_task(s.call("act", lines=[DELETE]))
+            q = await until(ws, "confirm.request")
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False)
+            assert "denied" in (await work)[0]
+            work = asyncio.create_task(s.call("act", lines=[DELETE]))
+            await until(ws, "confirm.request")
             await send(ws, "client.state", drive_consent=False)
             with pytest.raises(ValueError):
-                await s.call("set_mode", mode="drive")
-            assert s.mode == "dry-run"
+                await work
+            await until(ws, "computer.label.updated", label="Paused")
+            assert not s.pending
 
     asyncio.run(run())
 

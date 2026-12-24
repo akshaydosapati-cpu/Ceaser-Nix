@@ -185,7 +185,7 @@ public enum Disclosure {
     public struct Consent: Equatable, Sendable {
         public private(set) var accepted: Set<String>?
 
-        private init(accepted: Set<String>? = nil) { self.accepted = accepted }
+        public init(accepted: Set<String>? = nil) { self.accepted = accepted }
 
         /// Companies in `recipients` not accepted yet (all of them before the
         /// first acceptance), in the order given.
@@ -201,7 +201,7 @@ public enum Disclosure {
         }
 
         /// "I understand": the accepted set grows to include `recipients`.
-        mutating func accept(_ recipients: [String]) {
+        public mutating func accept(_ recipients: [String]) {
             accepted = (accepted ?? []).union(recipients)
         }
 
