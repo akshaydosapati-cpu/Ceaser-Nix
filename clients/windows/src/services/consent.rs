@@ -40,7 +40,8 @@ pub trait ConsentService {
 
 #[derive(Default)]
 pub struct DenyingConsentService {
-    grants: Vec<(Disclosure, u64)>,
+    grants: Vec<(Disclosure, u64, u64)>,
+    now_ms: u64,
 }
 
 impl DenyingConsentService {
@@ -52,8 +53,21 @@ impl DenyingConsentService {
     pub fn grant_for_tests(disclosure: Disclosure) -> (Self, u64) {
         let mut service = Self::default();
         let id = 1;
-        service.grants.push((disclosure, id));
+        service.grants.push((disclosure, id, u64::MAX));
         (service, id)
+    }
+
+    #[cfg(test)]
+    pub fn grant_for_tests_until(disclosure: Disclosure, expires_at_ms: u64) -> (Self, u64) {
+        let mut service = Self::default();
+        let id = 1;
+        service.grants.push((disclosure, id, expires_at_ms));
+        (service, id)
+    }
+
+    #[cfg(test)]
+    pub fn set_now_for_tests(&mut self, now_ms: u64) {
+        self.now_ms = now_ms;
     }
 }
 
@@ -69,8 +83,9 @@ impl ConsentService for DenyingConsentService {
     }
 
     fn covers(&self, disclosure: &Disclosure) -> bool {
-        self.grants.iter().any(|(grant, _)| {
-            grant.destination == disclosure.destination
+        self.grants.iter().any(|(grant, _, expires_at_ms)| {
+            self.now_ms < *expires_at_ms
+                && grant.destination == disclosure.destination
                 && grant.scope == disclosure.scope
                 && grant.media == disclosure.media
                 && grant.mode == disclosure.mode
@@ -134,5 +149,18 @@ mod tests {
             }),
             Err(ConsentError::InvalidDisclosure)
         );
+    }
+
+    #[test]
+    fn test_grant_expiry_is_fail_closed() {
+        let disclosure = disclosure();
+        let (mut service, id) = DenyingConsentService::grant_for_tests_until(disclosure.clone(), 10);
+        assert_eq!(id, 1);
+        service.set_now_for_tests(9);
+        assert!(service.covers(&disclosure));
+        service.set_now_for_tests(10);
+        assert!(!service.covers(&disclosure));
+        service.revoke();
+        assert!(!service.covers(&disclosure));
     }
 }

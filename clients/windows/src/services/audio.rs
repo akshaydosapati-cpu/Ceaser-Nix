@@ -3,6 +3,7 @@ use std::fmt;
 use std::time::Instant;
 
 pub type DeviceId = String;
+pub const MAX_BOUNDED_CHUNKS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioChunk {
@@ -68,6 +69,9 @@ impl AudioCapture for FakeAudioCapture {
     fn start(&mut self, _device: Option<DeviceId>) -> Result<Box<dyn AudioStream>, AudioError> {
         if self.deny {
             return Err(AudioError::Denied);
+        }
+        if self.chunks.len() > MAX_BOUNDED_CHUNKS {
+            self.chunks.truncate(MAX_BOUNDED_CHUNKS);
         }
         Ok(Box::new(FakeAudioStream {
             chunks: std::mem::take(&mut self.chunks),

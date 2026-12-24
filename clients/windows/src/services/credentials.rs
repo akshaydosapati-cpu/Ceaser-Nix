@@ -176,6 +176,7 @@ impl CredentialStore for WindowsProtectedCredentialStore {
 
     fn write(&mut self, account: &str, secret: Secret) -> Result<(), CredentialError> {
         let path = self.path(account)?;
+        let encrypted_path = path.with_extension("credential.tmp");
         let mut input = DataBlob {
             cb_data: secret.expose().len().try_into().map_err(|_| CredentialError::Io)?,
             pb_data: secret.expose().as_ptr() as *mut u8,
@@ -199,7 +200,14 @@ impl CredentialStore for WindowsProtectedCredentialStore {
         unsafe {
             let _ = LocalFree(output.pb_data as *mut std::ffi::c_void);
         }
-        std::fs::write(path, encrypted).map_err(|_| CredentialError::Io)
+        std::fs::write(&encrypted_path, encrypted).map_err(|_| CredentialError::Io)?;
+        match std::fs::rename(&encrypted_path, &path) {
+            Ok(()) => Ok(()),
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                std::fs::rename(&encrypted_path, &path).map_err(|_| CredentialError::Io)
+            }
+        }
     }
 
     fn delete(&mut self, account: &str) -> Result<(), CredentialError> {

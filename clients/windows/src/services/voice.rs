@@ -49,7 +49,11 @@ pub fn map_v1_event(event: V1VoiceEvent) -> Result<VoiceEvent, VoiceError> {
 }
 
 pub fn validate_playback(chunk: &PlaybackChunk) -> Result<(), VoiceError> {
-    if chunk.sample_rate_hz == 0 || chunk.channels == 0 {
+    if chunk.sample_rate_hz != 24000
+        || chunk.channels != 1
+        || chunk.pcm_s16le.len() % 2 != 0
+        || chunk.pcm_s16le.is_empty()
+    {
         return Err(VoiceError::MalformedEvent);
     }
     Ok(())
@@ -88,6 +92,24 @@ mod tests {
                 pcm_s16le: vec![],
             }),
             Err(VoiceError::MalformedEvent)
+        );
+        assert_eq!(
+            validate_playback(&PlaybackChunk {
+                sequence: 1,
+                sample_rate_hz: 24000,
+                channels: 1,
+                pcm_s16le: vec![0],
+            }),
+            Err(VoiceError::MalformedEvent)
+        );
+        assert_eq!(
+            validate_playback(&PlaybackChunk {
+                sequence: 2,
+                sample_rate_hz: 24000,
+                channels: 1,
+                pcm_s16le: vec![0, 0],
+            }),
+            Ok(())
         );
     }
 }

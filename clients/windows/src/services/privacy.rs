@@ -36,6 +36,7 @@ pub trait PrivacyService {
 #[derive(Default)]
 pub struct InMemoryPrivacyService {
     grants: Vec<PrivacyGrant>,
+    #[cfg(test)]
     next_id: u64,
     denied_destinations: Vec<String>,
     excluded_targets: Vec<WindowIdentity>,
