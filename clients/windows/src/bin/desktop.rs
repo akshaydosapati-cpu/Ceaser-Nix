@@ -28,7 +28,9 @@ mod app {
     };
     use windows::{
         Win32::{
-            Foundation::{CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+            Foundation::{
+                CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
+            },
             Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
             Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW},
             System::JobObjects::{
@@ -37,6 +39,7 @@ mod app {
                 JobObjectExtendedLimitInformation, SetInformationJobObject,
             },
             System::LibraryLoader::GetModuleHandleW,
+            System::Threading::CreateMutexW,
             UI::{
                 HiDpi::GetDpiForWindow,
                 Input::KeyboardAndMouse::{
@@ -74,6 +77,7 @@ mod app {
     const VOICE_DEMO: usize = 125;
     const VOICE_CANCEL: usize = 126;
     const PRIVACY: usize = 127;
+    const MEMORY: usize = 128;
     const EDIT_SET_SELECTION: u32 = 0x00B1;
     const HOTKEY_ASSISTANT: i32 = 1;
     const TIMER: usize = 1;
@@ -94,6 +98,21 @@ mod app {
         notes: Vec<String>,
         #[serde(default)]
         steps: Vec<serde_json::Value>,
+    }
+
+    #[derive(Clone, Debug, Deserialize)]
+    struct MemoryEntry {
+        text: String,
+        at: String,
+    }
+
+    #[derive(Clone, Debug, Deserialize)]
+    struct MemoryContents {
+        version: u32,
+        #[serde(default)]
+        tasks: Vec<MemoryEntry>,
+        #[serde(default)]
+        preferences: Vec<MemoryEntry>,
     }
 
     struct State {
@@ -160,6 +179,29 @@ mod app {
             unsafe { AssignProcessToJobObject(self.0, process).map_err(|e| e.to_string()) }
         }
     }
+
+    struct InstanceMutex(HANDLE);
+    impl InstanceMutex {
+        fn acquire() -> Result<Option<Self>, String> {
+            unsafe {
+                let handle = CreateMutexW(None, false, w!("Local\\CEASER-NIX-Desktop"))
+                    .map_err(|error| format!("cannot create application instance guard: {error}"))?;
+                if GetLastError() == ERROR_ALREADY_EXISTS {
+                    let _ = CloseHandle(handle);
+                    Ok(None)
+                } else {
+                    Ok(Some(Self(handle)))
+                }
+            }
+        }
+    }
+    impl Drop for InstanceMutex {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
     impl Drop for JobObject {
         fn drop(&mut self) {
             unsafe {
@@ -173,6 +215,18 @@ mod app {
     }
 
     pub fn run() -> Result<(), String> {
+        if activate_existing_window() {
+            return Ok(());
+        }
+        let Some(_instance) = InstanceMutex::acquire()? else {
+            for _ in 0..20 {
+                if activate_existing_window() {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            return Err("CEASER NIX is already starting. Open it from the system tray when ready.".into());
+        };
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let client = exe.with_file_name("ceaser-nix-windows.exe");
         if !client.is_file() {
@@ -253,12 +307,9 @@ mod app {
             .is_ok();
             if let Some(s) = state().lock().unwrap().as_mut() {
                 s.hotkey_registered = shortcut_ok;
-            }
-            if !shortcut_ok {
-                show(
-                    hwnd,
-                    "Ctrl+Alt+Space is already registered by Windows or another app. Use the tray icon to open CEASER NIX.",
-                );
+                if !shortcut_ok {
+                    set_status(s, shortcut_unavailable_status());
+                }
             }
             let starter = start_brain(brain, tx, shutdown, job);
             if let Some(s) = state().lock().unwrap().as_mut() {
@@ -277,12 +328,34 @@ mod app {
         Ok(())
     }
 
+    fn activate_existing_window() -> bool {
+        unsafe {
+            let Ok(existing) = FindWindowW(w!("CeaserNixDesktopWindow"), w!("CEASER NIX")) else {
+                return false;
+            };
+            if existing.is_invalid() {
+                return false;
+            }
+            let _ = ShowWindow(existing, SW_RESTORE);
+            let _ = SetForegroundWindow(existing);
+            true
+        }
+    }
+
+    fn shortcut_unavailable_status() -> &'static str {
+        "Global shortcut unavailable. Use the window or system tray to open CEASER NIX."
+    }
+
     fn run_first_launch_setup(hwnd: HWND) {
         let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else {
             return;
         };
         let config_exists = home.join(".config\\ceaser-nix\\config.toml").is_file();
-        if config_exists || std::env::var_os("CEASER_NIX_PROVIDER").is_some() {
+        let marker = setup_marker_path();
+        if config_exists
+            || std::env::var_os("CEASER_NIX_PROVIDER").is_some()
+            || marker.as_ref().is_some_and(|p| p.is_file())
+        {
             return;
         }
         let answer = unsafe {
@@ -297,7 +370,20 @@ mod app {
         };
         if answer == IDYES {
             open_settings(hwnd);
+        } else if let Some(marker) = marker {
+            let _ = write_setup_marker(&marker);
         }
+    }
+
+    fn setup_marker_path() -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("CEASER NIX\\onboarding-complete"))
+    }
+
+    fn write_setup_marker(path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, b"version=1\n")
     }
 
     fn control(
@@ -374,6 +460,7 @@ mod app {
                         30,
                     );
                     control(hwnd, w!("BUTTON"), w!("Privacy"), 0, PRIVACY, 340, 566, 82, 30);
+                    control(hwnd, w!("BUTTON"), w!("Memory"), 0, MEMORY, 430, 566, 70, 30);
                     let status = control(
                         hwnd,
                         w!("STATIC"),
@@ -419,6 +506,7 @@ mod app {
                         VOICE_DEMO => advance_voice_demo(),
                         VOICE_CANCEL => stop_voice_demo(),
                         PRIVACY => show_privacy(hwnd),
+                        MEMORY => show_memory(hwnd),
                         SETTINGS_SAVE => save_settings(hwnd),
                         SETTINGS_CANCEL => close_settings(hwnd),
                         TRAY_OPEN => show_window(hwnd),
@@ -614,7 +702,7 @@ mod app {
             Ok(c) => c,
             Err(e) => {
                 let _ = tx.send(format!("Task could not start: {e}"));
-                let _ = tx.send("!done".into());
+                let _ = tx.send("!done:failed".into());
                 return;
             }
         };
@@ -622,7 +710,7 @@ mod app {
             let _ = child.kill();
             let _ = child.wait();
             let _ = tx.send(format!("Could not register task process for cleanup: {error}"));
-            let _ = tx.send("!done".into());
+            let _ = tx.send("!done:failed".into());
             return;
         }
         let mut readers = Vec::new();
@@ -635,7 +723,7 @@ mod app {
             readers.push(thread::spawn(move || read_lines(err, t, "Error: ")));
         }
         *slot.lock().unwrap() = Some(child);
-        loop {
+        let outcome = loop {
             if cancel.load(Ordering::SeqCst) {
                 if let Some(c) = slot.lock().unwrap().as_mut() {
                     let _ = c.kill();
@@ -643,27 +731,35 @@ mod app {
             }
             let result = slot.lock().unwrap().as_mut().and_then(|c| c.try_wait().ok()).flatten();
             if let Some(code) = result {
-                let _ = tx.send(
-                    if code.success() {
-                        "Task completed."
-                    } else {
-                        "Task ended; see the output above."
-                    }
-                    .into(),
-                );
-                break;
+                break task_outcome(code.success(), cancel.load(Ordering::SeqCst));
             }
             thread::sleep(Duration::from_millis(100));
-        }
+        };
         for reader in readers {
             let _ = reader.join();
         }
         *slot.lock().unwrap() = None;
-        let _ = tx.send("!done".into());
+        let message = match outcome {
+            "done" => "Task completed.",
+            "stopped" => "Task stopped.",
+            _ => "Task ended; see the output above.",
+        };
+        let _ = tx.send(message.into());
+        let _ = tx.send(format!("!done:{outcome}"));
     }
     fn read_lines<R: std::io::Read + Send + 'static>(stream: R, tx: Sender<String>, prefix: &'static str) {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
             let _ = tx.send(format!("{prefix}{line}"));
+        }
+    }
+
+    fn task_outcome(success: bool, cancelled: bool) -> &'static str {
+        if cancelled {
+            "stopped"
+        } else if success {
+            "done"
+        } else {
+            "failed"
         }
     }
 
@@ -697,7 +793,15 @@ mod app {
                     GWL_EXSTYLE,
                     GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW.0 as isize,
                 );
-                for id in [SETTINGS, HISTORY, RESTART_BRAIN, VOICE_DEMO, VOICE_CANCEL, PRIVACY] {
+                for id in [
+                    SETTINGS,
+                    HISTORY,
+                    RESTART_BRAIN,
+                    VOICE_DEMO,
+                    VOICE_CANCEL,
+                    PRIVACY,
+                    MEMORY,
+                ] {
                     let _ = ShowWindow(dialog_item(hwnd, id), SW_HIDE);
                 }
                 layout_controls(hwnd, true);
@@ -709,7 +813,15 @@ mod app {
                     GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & !(WS_EX_TOOLWINDOW.0 as isize),
                 );
                 layout_controls(hwnd, false);
-                for id in [SETTINGS, HISTORY, RESTART_BRAIN, VOICE_DEMO, VOICE_CANCEL, PRIVACY] {
+                for id in [
+                    SETTINGS,
+                    HISTORY,
+                    RESTART_BRAIN,
+                    VOICE_DEMO,
+                    VOICE_CANCEL,
+                    PRIVACY,
+                    MEMORY,
+                ] {
                     let _ = ShowWindow(dialog_item(hwnd, id), SW_SHOW);
                 }
                 let _ = SetWindowPos(
@@ -767,6 +879,7 @@ mod app {
             place(hwnd, VOICE_DEMO, 136, 566, 94, 30);
             place(hwnd, VOICE_CANCEL, 238, 566, 94, 30);
             place(hwnd, PRIVACY, 340, 566, 82, 30);
+            place(hwnd, MEMORY, 430, 566, 70, 30);
             place(hwnd, STATUS, 16, 150, 472, 28);
             place(hwnd, OUTPUT, 16, 184, 472, 380);
         }
@@ -872,6 +985,158 @@ mod app {
                 if active { "" } else { " (there is no active task now)" }
             ),
         );
+    }
+
+    fn show_memory(hwnd: HWND) {
+        let body = match read_memory_file() {
+            Ok(Some(memory)) => memory_body(&memory),
+            Ok(None) => "No saved CEASER NIX memory exists for this Windows user.".to_string(),
+            Err(error) => format!("Saved memory is unavailable or could not be read.\n\n{error}"),
+        };
+        show(hwnd, &body);
+    }
+
+    fn memory_path() -> Result<PathBuf, String> {
+        let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else {
+            return Err("USERPROFILE is unavailable.".into());
+        };
+        let current = home.join(".ceaser-nix");
+        let legacy = home.join(".freefall");
+        let directory = if !current.exists() && legacy.exists() {
+            legacy
+        } else {
+            current
+        };
+        Ok(directory.join("memory.json"))
+    }
+
+    fn read_memory_file() -> Result<Option<MemoryContents>, String> {
+        let path = memory_path()?;
+        read_memory_path(&path)
+    }
+
+    fn read_memory_path(path: &std::path::Path) -> Result<Option<MemoryContents>, String> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+        };
+        parse_memory(&bytes)
+            .map(Some)
+            .map_err(|error| format!("Could not parse {}: {error}", path.display()))
+    }
+
+    fn parse_memory(bytes: &[u8]) -> Result<MemoryContents, String> {
+        let memory: MemoryContents = serde_json::from_slice(bytes).map_err(|error| format!("invalid JSON: {error}"))?;
+        if memory.version != 1 {
+            return Err(format!("Unsupported memory file version {}.", memory.version));
+        }
+        Ok(memory)
+    }
+
+    fn memory_body(memory: &MemoryContents) -> String {
+        if memory.tasks.is_empty() && memory.preferences.is_empty() {
+            return "Saved memory is empty.".into();
+        }
+        let mut lines = vec!["Saved local memory (read-only):".to_string()];
+        if !memory.preferences.is_empty() {
+            lines.push("\nStated preferences:".into());
+            lines.extend(
+                memory
+                    .preferences
+                    .iter()
+                    .take(12)
+                    .map(|entry| format!("- {} ({})", entry.text, entry.at)),
+            );
+        }
+        if !memory.tasks.is_empty() {
+            lines.push("\nRecent tasks:".into());
+            lines.extend(
+                memory
+                    .tasks
+                    .iter()
+                    .take(12)
+                    .map(|entry| format!("- {} ({})", entry.text, entry.at)),
+            );
+        }
+        let text = lines.join("\n");
+        if text.chars().count() <= 1_500 {
+            text
+        } else {
+            text.chars().take(1_497).collect::<String>() + "..."
+        }
+    }
+
+    #[cfg(test)]
+    mod memory_tests {
+        use super::{memory_body, parse_memory, read_memory_path, task_outcome};
+
+        fn unique_dir() -> std::path::PathBuf {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            std::env::temp_dir().join(format!("ceaser-nix-memory-test-{}-{nonce}", std::process::id()))
+        }
+
+        #[test]
+        fn empty_memory_has_a_clear_empty_state() {
+            let memory = parse_memory(br#"{"version":1,"tasks":[],"preferences":[]}"#).unwrap();
+            assert_eq!(memory_body(&memory), "Saved memory is empty.");
+        }
+
+        #[test]
+        fn populated_memory_shows_existing_preferences_and_tasks() {
+            let memory = parse_memory(
+                br#"{"version":1,"tasks":[{"text":"Open the weekly report","at":"2026-01-02T03:04:05Z"}],"preferences":[{"text":"I prefer concise replies","at":"2026-01-02T03:04:05Z"}]}"#,
+            )
+            .unwrap();
+            let body = memory_body(&memory);
+            assert!(body.contains("I prefer concise replies"));
+            assert!(body.contains("Open the weekly report"));
+            assert!(body.contains("2026-01-02T03:04:05Z"));
+        }
+
+        #[test]
+        fn invalid_or_unsupported_memory_is_an_error() {
+            assert!(parse_memory(b"not-json").unwrap_err().contains("invalid JSON"));
+            assert!(parse_memory(br#"{"version":2}"#).unwrap_err().contains("Unsupported"));
+        }
+
+        #[test]
+        fn file_read_handles_empty_populated_and_corrupt_storage() {
+            let dir = unique_dir();
+            let path = dir.join("memory.json");
+            assert!(read_memory_path(&path).unwrap().is_none());
+            std::fs::create_dir_all(&dir).expect("create isolated memory directory");
+            std::fs::write(
+                &path,
+                br#"{"version":1,"tasks":[{"text":"Inspect report","at":"2026-01-02T03:04:05Z"}],"preferences":[]}"#,
+            )
+            .expect("write sample memory");
+            let memory = read_memory_path(&path).unwrap().unwrap();
+            assert!(memory_body(&memory).contains("Inspect report"));
+            std::fs::write(&path, b"not-json").expect("write corrupt sample");
+            assert!(read_memory_path(&path).unwrap_err().contains("invalid JSON"));
+            assert_eq!(std::fs::read(&path).expect("corrupt file preserved"), b"not-json");
+            std::fs::remove_dir_all(dir).expect("remove isolated memory directory");
+        }
+
+        #[test]
+        fn unreadable_memory_path_is_reported() {
+            let dir = unique_dir();
+            std::fs::create_dir_all(&dir).expect("create isolated memory directory");
+            assert!(read_memory_path(&dir).unwrap_err().contains("Could not read"));
+            std::fs::remove_dir_all(dir).expect("remove isolated memory directory");
+        }
+
+        #[test]
+        fn task_history_distinguishes_completion_failure_and_cancellation() {
+            assert_eq!(task_outcome(true, false), "done");
+            assert_eq!(task_outcome(false, false), "failed");
+            assert_eq!(task_outcome(false, true), "stopped");
+            assert_eq!(task_outcome(true, true), "stopped");
+        }
     }
 
     fn history_path() -> Option<PathBuf> {
@@ -1320,15 +1585,13 @@ mod app {
                     let _ = tx.send("!ready: Local brain ready on 127.0.0.1:8765.".into());
                     return;
                 }
-                let dead = slot
-                    .lock()
-                    .unwrap()
-                    .as_mut()
-                    .is_none_or(|c| c.try_wait().ok().flatten().is_some());
-                if dead {
+                let exit_status = slot.lock().unwrap().as_mut().and_then(|c| c.try_wait().ok().flatten());
+                if let Some(exit_status) = exit_status {
                     let _ = slot.lock().unwrap().take();
                     let _ = tx.send(
-                        "!error: Brain exited while starting; inspect provider configuration and dependencies.".into(),
+                        format!(
+                            "!error: Brain exited while starting ({exit_status}); inspect provider configuration and dependencies."
+                        ),
                     );
                     return;
                 }
@@ -1401,6 +1664,7 @@ mod app {
                 VOICE_DEMO,
                 VOICE_CANCEL,
                 PRIVACY,
+                MEMORY,
                 OUTPUT,
             ] {
                 let _ = ShowWindow(dialog_item(hwnd, id), SW_HIDE);
@@ -1524,6 +1788,7 @@ mod app {
                 VOICE_DEMO,
                 VOICE_CANCEL,
                 PRIVACY,
+                MEMORY,
                 OUTPUT,
             ] {
                 let _ = ShowWindow(dialog_item(hwnd, id), SW_SHOW);
@@ -1651,7 +1916,28 @@ mod app {
 
     #[cfg(test)]
     mod settings_tests {
-        use super::{top_level_provider, validate_provider_spec};
+        use super::{
+            InstanceMutex, shortcut_unavailable_status, top_level_provider, update_provider_line,
+            validate_provider_spec, write_setup_marker,
+        };
+
+        #[test]
+        fn duplicate_instance_guard_allows_only_one_owner() {
+            let first = InstanceMutex::acquire()
+                .expect("create instance mutex")
+                .expect("first app instance owns mutex");
+            assert!(InstanceMutex::acquire().expect("query instance mutex").is_none());
+            drop(first);
+            assert!(InstanceMutex::acquire().expect("reacquire released mutex").is_some());
+        }
+
+        #[test]
+        fn shortcut_conflict_keeps_manual_window_and_tray_paths_available() {
+            let status = shortcut_unavailable_status();
+            assert!(status.contains("Global shortcut unavailable"));
+            assert!(status.contains("window"));
+            assert!(status.contains("system tray"));
+        }
 
         #[test]
         fn provider_settings_accept_supported_specs_and_reject_injection() {
@@ -1665,6 +1951,26 @@ mod app {
         fn reads_only_the_top_level_provider_key() {
             let config = "provider = \"gemini:gemini-2.5-flash\"\n[brain]\nprovider = \"other:model\"";
             assert_eq!(top_level_provider(config).as_deref(), Some("gemini:gemini-2.5-flash"));
+        }
+
+        #[test]
+        fn onboarding_dismissal_can_be_saved_under_the_app_profile() {
+            let dir = std::env::temp_dir().join(format!("ceaser-nix-onboarding-test-{}", std::process::id()));
+            let marker = dir.join("onboarding-complete");
+            let _ = std::fs::remove_dir_all(&dir);
+            write_setup_marker(&marker).expect("save setup dismissal");
+            assert_eq!(std::fs::read(&marker).expect("marker exists"), b"version=1\n");
+            std::fs::remove_dir_all(dir).expect("remove isolated setup marker");
+        }
+
+        #[test]
+        fn provider_update_preserves_other_user_configuration() {
+            let original = "# preserve this comment\nprovider = \"fake:old\"\n[brain]\nmodel = \"kept\"\n";
+            let updated = update_provider_line(original, "fake:demo");
+            assert!(updated.contains("# preserve this comment"));
+            assert!(updated.contains("provider = \"fake:demo\""));
+            assert!(updated.contains("[brain]\nmodel = \"kept\""));
+            assert!(!updated.contains("fake:old"));
         }
     }
 
@@ -1681,29 +1987,7 @@ mod app {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(_) => return Err("The existing config could not be read; it was not changed.".into()),
         };
-        let new_line = format!("provider = \"{spec}\"\n");
-        let mut lines = Vec::new();
-        let mut replaced = false;
-        let mut in_table = false;
-        for line in old.lines() {
-            if line.trim_start().starts_with('[') {
-                in_table = true;
-            }
-            let is_provider =
-                !in_table && line.split('=').next().is_some_and(|key| key.trim() == "provider") && line.contains('=');
-            if is_provider {
-                if !replaced {
-                    lines.push(new_line.trim_end().to_string());
-                    replaced = true;
-                }
-            } else {
-                lines.push(line.to_string());
-            }
-        }
-        if !replaced {
-            lines.insert(0, new_line.trim_end().to_string());
-        }
-        let text = format!("{}\n", lines.join("\n"));
+        let text = update_provider_line(&old, spec);
         let tmp = dir.join("config.toml.tmp");
         std::fs::write(&tmp, text).map_err(|error| format!("Could not write provider config: {error}"))?;
         let python = find_python().ok_or("Python was not found; the provider setting was not saved")?;
@@ -1725,16 +2009,42 @@ mod app {
         replace_file(&tmp, &path).map_err(|error| format!("Could not replace provider config: {error}"))?;
         Ok(())
     }
+
+    fn update_provider_line(old: &str, spec: &str) -> String {
+        let new_line = format!("provider = \"{spec}\"");
+        let mut lines = Vec::new();
+        let mut replaced = false;
+        let mut in_table = false;
+        for line in old.lines() {
+            if line.trim_start().starts_with('[') {
+                in_table = true;
+            }
+            let is_provider =
+                !in_table && line.split('=').next().is_some_and(|key| key.trim() == "provider") && line.contains('=');
+            if is_provider {
+                if !replaced {
+                    lines.push(new_line.trim_end().to_string());
+                    replaced = true;
+                }
+            } else {
+                lines.push(line.to_string());
+            }
+        }
+        if !replaced {
+            lines.insert(0, new_line);
+        }
+        format!("{}\n", lines.join("\n"))
+    }
     fn poll_events() {
         let mut g = state().lock().unwrap();
         let Some(s) = g.as_mut() else {
             return;
         };
         while let Ok(line) = s.events.try_recv() {
-            if line == "!done" {
+            if let Some(outcome) = line.strip_prefix("!done:") {
                 s.task_running = false;
                 if s.current_task.take().is_some() {
-                    finish_history(s, "stopped");
+                    finish_history(s, outcome);
                 }
                 unsafe {
                     let _ = EnableWindow(HWND(s.run as *mut c_void), true);
@@ -1760,9 +2070,11 @@ mod app {
             }
             if line == "Task completed." || line.starts_with("Task ended") {
                 set_status(s, &line);
-                if s.current_task.take().is_some() {
-                    finish_history(s, if line == "Task completed." { "done" } else { "stopped" });
-                }
+                continue;
+            }
+            if line == "Task stopped." {
+                set_status(s, &line);
+                continue;
             }
             if line.starts_with("Brain:") {
                 continue;

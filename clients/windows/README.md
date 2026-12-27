@@ -11,13 +11,50 @@ the local brain is ready. The app reports a lost local connection and offers a
 brain restart action. Closing hides the window when the tray or global shortcut
 is available; Quit from the tray shuts down the brain started by this app. A
 compact topmost mode uses the same input, task and connection state. Ctrl+Alt+
-Space toggles assistant visibility when the OS grants the registration.
+Space toggles assistant visibility when the OS grants the registration. If the
+shortcut is unavailable, the app reports that in its status line and remains
+usable through the window and tray. A named per-session mutex prevents another
+app instance from launching a duplicate brain/window/tray; a repeated launch
+brings the existing window forward.
 
 Task history is read from and written to `%LOCALAPPDATA%\CEASER NIX\history.json`
 in the existing macOS-compatible TaskRecord format. The history view shows up
 to 20 tasks and a bounded amount of task output; the file retains at most 200
-records. The brain's memory is separate and is not displayed or modified by
-this shell.
+records. The brain has no persistent task-history database in this path: its
+session task store is in-memory. The app file supplies durable history across
+app restarts and is owned by the Windows shell.
+
+The Memory view is read-only. It reads the existing version 1 memory file at
+`%USERPROFILE%\.ceaser-nix\memory.json`, falling back to
+`%USERPROFILE%\.freefall\memory.json` only when the CEASER NIX directory does
+not exist. It displays the stored preferences and tasks locally; it does not
+send them to the brain or change the file. Missing, empty, unreadable, corrupt
+and unsupported-version files are reported in the view. The brain protocol
+still provides session-scoped `memory.set`, not a memory-read endpoint.
+
+On the Windows development host, an isolated-profile test completed one
+`fake:demo` dry-run with the debug-only synthetic client. The test verified
+local brain startup, visible task output and completion, history display and
+reload after app restart, Memory view rendering from fixture data,
+duplicate-launch handling, and cleanup on Quit. The synthetic client captured
+no real screen or microphone. Native capture, live providers, screen-reader
+behavior, and other Windows versions remain unverified by this test.
+
+Founder-provided native capture E2E evidence from an interactive PowerShell
+session passed `full_screen_capture_sends_the_primary_display`: 1 passed, 0
+failed, 0 ignored, 3 filtered; a 1920×1080 frame was captured and the test
+completed in 0.72 seconds. The founder ran:
+
+```powershell
+$env:CEASER_NIX_WINDOWS_E2E = '1'
+rustup run 1.98.1 cargo test --locked --offline --manifest-path clients\Cargo.toml -p ceaser-nix-windows --test e2e_windows --target x86_64-pc-windows-msvc full_screen_capture_sends_the_primary_display -- --exact --nocapture
+```
+
+This is founder-provided evidence, not a test executed by Codex. A separate
+Codex normal-client GUI attempt failed before sending a frame when Windows
+Graphics Capture support detection returned `0x80070424`; its cause remains
+unproven. No capture code change or fallback was made. A complete GUI task
+through native capture and a real AI provider remain unverified.
 
 Windows SDK and the MSVC developer environment are required. From the
 repository root, build both native executables with:
@@ -41,14 +78,16 @@ variable and are not saved by this shell.
 
 On first launch, when neither a provider config nor `CEASER_NIX_PROVIDER` is
 present, the app offers a welcome/setup prompt and can open provider settings.
-The prompt repeats until one of those settings exists.
+Declining it saves `%LOCALAPPDATA%\CEASER NIX\onboarding-complete`, so the
+welcome prompt does not repeat. This is a dismissal marker, not a permission
+grant or completed provider setup.
 
 The desktop shell is still under implementation. Provider/model settings are
 available in a native editor for the existing `~/.config/ceaser-nix/config.toml`;
 provider keys are not collected or stored by the shell. The voice demo cycles
 synthetic UI states only and never accesses audio devices. The privacy view
-describes the per-task prompt and Stop behavior; service-enforced grants,
-revocation and memory inspection are not implemented. Drive mode remains
+describes the per-task prompt and Stop behavior; service-enforced grants and
+revocation are not implemented. Drive mode remains
 unavailable. A debug-only local
 UI test mode can use synthetic fixture input; release builds ignore that mode.
 See [`../../docs/WINDOWS_FEATURE_PARITY.md`](../../docs/WINDOWS_FEATURE_PARITY.md)
