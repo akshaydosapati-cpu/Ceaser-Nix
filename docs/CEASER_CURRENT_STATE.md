@@ -6,10 +6,10 @@ Last inspected: 2026-12-27
 
 - Repository: `C:\Users\aksha\OneDrive\Desktop\New folder\CEASER-NIX-app`
 - Branch: `feature/windows-app`
-- Last checkpoint: `83684953e1ac0534ccb73fe2224be4245e1fe3d2` (`feat(windows-app): expand native desktop experience`).
+- Developer 1 application checkpoint: `21a11d2e1bdfa66ed43ef7350b30ebb254332c26` (`feat(windows-app): complete independent desktop workflow and local memory view`).
 - This independent application checkpoint covers `clients/windows/src/bin/desktop.rs` and its verification records on `feature/windows-app`.
 - No files in Developer 2's worktree or service implementation were changed. No merge was performed.
-- Developer 2's last observed remote branch remains `feature/windows-services` at `a24ea43fa1842e1428185ce23630e47d0069606d`. Its shared-core Drive test failures and fail-closed behavior are described below. The services are not integrated into this app branch.
+- The latest observed remote `feature/windows-services` is `15d10105610ae35852daab80ef5f6f8c3c4e797a`; it was fetched for read-only review. Its changes are not integrated into this app branch.
 
 ## Developer 1 implementation in this worktree
 
@@ -71,11 +71,11 @@ Result: 1 passed, 0 failed, 0 ignored, 3 filtered; captured frame 1920×1080; te
 
 ## Developer 2 services branch review
 
-The last observed remote head is `a24ea43fa1842e1428185ce23630e47d0069606d`, with parents `0a643eb` and `5f2b8d6`. A fresh read-only `git fetch --dry-run` and `git ls-remote` on 2026-12-27 could not reach GitHub port 443, so a later D2 push cannot be ruled out. The isolated archive review reported 61/61 Windows library tests and 21/21 shared-core library tests passing, while the complete shared-core test run had 15 passes and 6 failures in `session_fake`. Those tests use fake Drive commands that are rejected by unconditional production Drive denial before their safety assertions. The change remains fail-closed; do not re-enable Drive or integrate the branch until the test route and approved contract are resolved.
+The latest observed remote `feature/windows-services` head is `15d10105610ae35852daab80ef5f6f8c3c4e797a`, following `665dbe2` and `a24ea43`. Developer 2's progress record says `665dbe2` restored the existing consent-gated Drive and Live behavior and that all six previously failing `session_fake` tests now pass. The latest report lists 62 Windows service library tests and a passing shared-core suite (21 unit, 6 brain E2E, 21 session_fake, 3 protocol). These are D2-reported results; Codex did not execute that branch's tests. Its worktree and files were not changed.
 
-D2 service APIs remain unintegrated. Native audio is a `PlatformUnavailable` placeholder; DPAPI runtime behavior and native physical-interruption behavior were not verified here. The founder-provided interactive full-screen capture E2E passed as recorded above. The separate Codex-context error `0x80070424` is not conclusively attributed to the application or environment.
+D2 service APIs remain unintegrated. The latest D2 report says native WASAPI capture/playback is not available and its adapter remains fail closed; DPAPI runtime behavior and real physical-interruption hooks were not verified. D2 reports default-deny consent/privacy unit coverage, but application capture/transmission boundary wiring and a server-issued scoped grant lifecycle remain outstanding. The founder-provided interactive full-screen capture E2E passed as recorded above. The separate Codex-context error `0x80070424` is not conclusively attributed to the application or environment.
 
-### Application integration boundary reviewed at `a24ea43`
+### Application integration boundary reviewed at `15d1010` (service interfaces unchanged since `a24ea43`)
 
 The reviewed D2 contracts are local Rust service APIs, not a new wire protocol. Application wiring should be a small app-owned service coordinator, with all services owned by the app/session state and stopped/revoked during task cancellation and shutdown:
 
@@ -86,7 +86,7 @@ The reviewed D2 contracts are local Rust service APIs, not a new wire protocol. 
 - Consent: `request(Disclosure) -> Result<ConsentDecision, ConsentError>`, `covers(&Disclosure)`, and `revoke()`. Production `DenyingConsentService` denies requests. It cannot replace the current per-task UI until an approved grant issuer and persistence/lifecycle are defined.
 - Interruption: `InterruptService::observe(UserEvent, agent_busy) -> InterruptEvent`, `stop(StopReason)`, and `monitor_lost()`. Existing runner safety remains authoritative; app shutdown must request task cancellation and release held input before stopping any added worker.
 
-Smallest expected app touchpoints are `clients/windows/src/bin/desktop.rs` task start/stop, per-task disclosure, task result handling, and `cleanup()`. No shared core/protocol changes are needed merely to host these local traits; protocol changes become necessary only if voice or grant state must cross the brain boundary. Before that, D2 must resolve fake Drive regressions, document whether blocking existing macOS Drive/Live is accepted, and provide a production grant source. No adapter source was added because the existing services are incomplete and fail closed.
+Smallest expected app touchpoints are `clients/windows/src/bin/desktop.rs` task start/stop, per-task disclosure, task result handling, and `cleanup()`. No shared core/protocol changes are needed merely to host these local traits; protocol changes become necessary only if voice or grant state must cross the brain boundary. Before integration, review the restored consent-gated Drive/Live behavior against the approved safety contract and establish the server-issued scoped grant lifecycle. The previous six fake Drive safety-test failures are reported resolved in `15d1010`; this app worktree did not rerun them. No adapter source was added because native audio, production grants and runtime service verification are still incomplete.
 
 ## Packaging and release boundary
 
@@ -94,7 +94,7 @@ Smallest expected app touchpoints are `clients/windows/src/bin/desktop.rs` task 
 
 ## Next steps
 
-1. Begin service integration only after D2 resolves the shared-core fake Drive test path, the consent/privacy contract is approved, and the latest `feature/windows-services` head can be reviewed.
+1. The latest D2 head is now reviewed read-only. Before service integration, approve the restored consent-gated Drive/Live behavior and define the server-issued scoped grant lifecycle; then wire the existing service interfaces without weakening fail-closed boundaries.
 2. Keep native audio, credentials, consent/privacy and interruption behind their existing interfaces. During task cancellation and app shutdown, cancel the task, release held input, revoke grants and stop service workers before tearing down the owned brain.
 3. Verify actual tray icon appearance/selection, foreground activation, Ctrl+Alt+Space, shortcut cleanup and screen-reader behavior with approved interactive checks.
 4. Verify a complete GUI-to-native-capture task, then live-provider behavior only with explicit credential and paid-call approval. MSI install/upgrade/uninstall remains separate release work.
