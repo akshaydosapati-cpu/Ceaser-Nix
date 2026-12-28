@@ -96,25 +96,50 @@ struct DataBlob {
 
 #[cfg(windows)]
 unsafe extern "system" {
-    fn CryptProtectData(
-        input: *const DataBlob,
-        description: *const u16,
-        entropy: *const std::ffi::c_void,
-        reserved: *mut std::ffi::c_void,
-        prompt: *mut std::ffi::c_void,
-        flags: u32,
-        output: *mut DataBlob,
-    ) -> i32;
-    fn CryptUnprotectData(
-        input: *const DataBlob,
-        description: *mut *mut u16,
-        entropy: *const std::ffi::c_void,
-        reserved: *mut std::ffi::c_void,
-        prompt: *mut std::ffi::c_void,
-        flags: u32,
-        output: *mut DataBlob,
-    ) -> i32;
+    fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
+    fn GetProcAddress(module: *mut std::ffi::c_void, name: *const u8) -> *mut std::ffi::c_void;
+    fn FreeLibrary(module: *mut std::ffi::c_void) -> i32;
     fn LocalFree(value: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+}
+
+#[cfg(windows)]
+type CryptProtectFn = unsafe extern "system" fn(
+    *const DataBlob,
+    *const u16,
+    *const std::ffi::c_void,
+    *mut std::ffi::c_void,
+    *mut std::ffi::c_void,
+    u32,
+    *mut DataBlob,
+) -> i32;
+
+#[cfg(windows)]
+type CryptUnprotectFn = unsafe extern "system" fn(
+    *const DataBlob,
+    *mut *mut u16,
+    *const std::ffi::c_void,
+    *mut std::ffi::c_void,
+    *mut std::ffi::c_void,
+    u32,
+    *mut DataBlob,
+) -> i32;
+
+#[cfg(windows)]
+fn crypt32_function(name: &std::ffi::CStr) -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
+    let dll: Vec<u16> = "Crypt32.dll".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let module = LoadLibraryW(dll.as_ptr());
+        if module.is_null() {
+            return None;
+        }
+        let address = GetProcAddress(module, name.as_ptr().cast());
+        if address.is_null() {
+            let _ = FreeLibrary(module);
+            None
+        } else {
+            Some((address, module))
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -129,6 +154,11 @@ impl WindowsProtectedCredentialStore {
         let directory = std::path::PathBuf::from(local_app_data)
             .join("CEASER-NIX")
             .join("credentials");
+        std::fs::create_dir_all(&directory).map_err(|_| CredentialError::Unavailable)?;
+        Ok(Self { directory })
+    }
+
+    pub fn for_directory(directory: std::path::PathBuf) -> Result<Self, CredentialError> {
         std::fs::create_dir_all(&directory).map_err(|_| CredentialError::Unavailable)?;
         Ok(Self { directory })
     }
@@ -153,9 +183,12 @@ impl CredentialStore for WindowsProtectedCredentialStore {
             pb_data: encrypted.as_ptr() as *mut u8,
         };
         let mut output = DataBlob::default();
+        let protect_name = std::ffi::CStr::from_bytes_with_nul(b"CryptUnprotectData\0").unwrap();
+        let (address, module) = crypt32_function(protect_name).ok_or(CredentialError::Unavailable)?;
+        let crypt_unprotect: CryptUnprotectFn = unsafe { std::mem::transmute(address) };
         let ok = unsafe {
-            CryptUnprotectData(
-                &mut input,
+            crypt_unprotect(
+                &input,
                 std::ptr::null_mut(),
                 std::ptr::null(),
                 std::ptr::null_mut(),
@@ -164,11 +197,17 @@ impl CredentialStore for WindowsProtectedCredentialStore {
                 &mut output,
             )
         };
+        unsafe {
+            let _ = FreeLibrary(module);
+        }
         if ok == 0 {
             return Err(CredentialError::Denied);
         }
         let bytes = unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) }.to_vec();
         unsafe {
+            if !output.pb_data.is_null() && output.cb_data != 0 {
+                std::slice::from_raw_parts_mut(output.pb_data, output.cb_data as usize).fill(0);
+            }
             let _ = LocalFree(output.pb_data as *mut std::ffi::c_void);
         }
         Ok(Some(Secret::new(bytes)))
@@ -182,9 +221,12 @@ impl CredentialStore for WindowsProtectedCredentialStore {
             pb_data: secret.expose().as_ptr() as *mut u8,
         };
         let mut output = DataBlob::default();
+        let protect_name = std::ffi::CStr::from_bytes_with_nul(b"CryptProtectData\0").unwrap();
+        let (address, module) = crypt32_function(protect_name).ok_or(CredentialError::Unavailable)?;
+        let crypt_protect: CryptProtectFn = unsafe { std::mem::transmute(address) };
         let ok = unsafe {
-            CryptProtectData(
-                &mut input,
+            crypt_protect(
+                &input,
                 std::ptr::null(),
                 std::ptr::null(),
                 std::ptr::null_mut(),
@@ -193,19 +235,37 @@ impl CredentialStore for WindowsProtectedCredentialStore {
                 &mut output,
             )
         };
+        unsafe {
+            let _ = FreeLibrary(module);
+        }
         if ok == 0 {
             return Err(CredentialError::Denied);
         }
         let encrypted = unsafe { std::slice::from_raw_parts(output.pb_data, output.cb_data as usize) }.to_vec();
         unsafe {
+            if !output.pb_data.is_null() && output.cb_data != 0 {
+                std::slice::from_raw_parts_mut(output.pb_data, output.cb_data as usize).fill(0);
+            }
             let _ = LocalFree(output.pb_data as *mut std::ffi::c_void);
         }
-        std::fs::write(&encrypted_path, encrypted).map_err(|_| CredentialError::Io)?;
+        let write_result = std::fs::write(&encrypted_path, &encrypted);
+        let mut encrypted = encrypted;
+        encrypted.fill(0);
+        write_result.map_err(|_| CredentialError::Io)?;
         match std::fs::rename(&encrypted_path, &path) {
             Ok(()) => Ok(()),
             Err(_) => {
-                let _ = std::fs::remove_file(&path);
-                std::fs::rename(&encrypted_path, &path).map_err(|_| CredentialError::Io)
+                if std::fs::remove_file(&path).is_err() && path.exists() {
+                    let _ = std::fs::remove_file(&encrypted_path);
+                    return Err(CredentialError::Io);
+                }
+                match std::fs::rename(&encrypted_path, &path) {
+                    Ok(()) => Ok(()),
+                    Err(_) => {
+                        let _ = std::fs::remove_file(&encrypted_path);
+                        Err(CredentialError::Io)
+                    }
+                }
             }
         }
     }
@@ -244,5 +304,38 @@ mod tests {
     fn account_validation_fails_closed() {
         let store = InMemoryCredentialStore::default();
         assert_eq!(store.read(""), Err(CredentialError::InvalidAccount));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_dummy_dpapi_store_cruds_and_persists() {
+        let root = std::env::temp_dir().join(format!(
+            "ceaser-nix-dpapi-dummy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut store = WindowsProtectedCredentialStore::for_directory(root.join("credentials")).unwrap();
+        assert!(!store.contains("dummy-provider").unwrap());
+        store.write("dummy-provider", Secret::new(b"dummy-first")).unwrap();
+        assert_eq!(store.read("dummy-provider").unwrap().unwrap().expose(), b"dummy-first");
+
+        store.write("dummy-provider", Secret::new(b"dummy-replaced")).unwrap();
+        assert_eq!(
+            store.read("dummy-provider").unwrap().unwrap().expose(),
+            b"dummy-replaced"
+        );
+
+        let reopened = WindowsProtectedCredentialStore::for_directory(root.join("credentials")).unwrap();
+        assert_eq!(
+            reopened.read("dummy-provider").unwrap().unwrap().expose(),
+            b"dummy-replaced"
+        );
+        let mut reopened = reopened;
+        reopened.delete("dummy-provider").unwrap();
+        assert!(!reopened.contains("dummy-provider").unwrap());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

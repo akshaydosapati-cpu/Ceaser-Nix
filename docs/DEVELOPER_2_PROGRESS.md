@@ -2,14 +2,15 @@
 
 | Module / task | Status | Implementation and evidence | Remaining limitation |
 | --- | --- | --- | --- |
-| M01 / P0 Production-safe mocks | VERIFIED | Test grant fixtures are test-only; fake sinks remain isolated; --fake requires test-fakes. The M01 blanket Drive/Live disables were reverted. | Complete server-issued grant lifecycle is still a shared dependency. |
-| M03 / SVC-02 Credentials | IMPLEMENTED | In-memory fake store CRUD/redaction and account validation pass. DPAPI-backed per-user Windows store exists behind cfg(windows); replacement uses a same-directory temporary file. | Dummy/DPAPI runtime evidence is not available in this environment. |
-| M04 / SVC-01 Native audio | IN PROGRESS | Audio chunk, format, 32-chunk bounded fake queue, cancellation, 24 kHz mono playback validation and native fail-closed adapter are implemented. | Native WASAPI capture/playback implementation is not available yet. |
-| M05 / SVC-01 Voice pipeline | IMPLEMENTED | Existing voice event mapping, transcript partial/final mapping, malformed event/format rejection and fake playback lifecycle pass unit tests. | Hardware and live-provider integration remain gated. |
+| M01 / P0 Production-safe mocks | VERIFIED | Test grant fixtures are test-only; fake sinks remain isolated; --fake requires test-fakes. The M01 blanket Drive/Live disables were restored and session_fake passed. | Complete server-issued grant lifecycle is still a shared dependency. |
+| M02 / SVC-01 Service contracts and harness | IMPLEMENTED | Owned Rust service traits, exact service modules and standalone opt-in `windows_services_harness` executable test are implemented. | Shared contract freeze, app integration and server wiring remain pending approval. |
+| M03 / SVC-02 Credentials | VERIFIED | In-memory and real Windows DPAPI dummy round trips passed, including write, replacement, read, reopen/persistence and delete. Secrets are redacted and plaintext is not logged or serialized. | Protected-store test used an isolated temporary dummy directory. |
+| M04 / SVC-01 Native audio | IMPLEMENTED | WASAPI MMDevice, IAudioClient, capture/render, mix-format conversion, 24 kHz mono PCM, bounded capture queue, cancellation and worker cleanup are implemented. | Actual capture is hardware/device-blocked in this environment with `0x88890007 AUDCLNT_E_DEVICE_INVALIDATED`; native playback passed through the harness. |
+| M05 / SVC-01 Voice pipeline | IN PROGRESS | Existing voice event mapping, transcript partial/final mapping, six-state event enum, native capture handle and playback validation are implemented. | Python Live binary-media bridge and live-provider disconnection tests need shared/server approval. |
 | M06 / SVC-03 Privacy and consent | IMPLEMENTED | Default deny, malformed disclosure, revoked state, expiry, destination change and excluded target tests pass; test grants are cfg(test). | Application-level capture/transmission boundary integration still needs shared wiring. |
 | M07 / SVC-04 Emergency interruption | IMPLEMENTED | Escape-two, tagged input, physical takeover, monitor loss and idempotent emergency stop pass unit tests. | Real global hooks/input remain opt-in and unrun. |
 | M08 / Native engine | IMPLEMENTED | Interactive full-screen capture and capture-HRESULT evidence are recorded. | DPI/multi-monitor/window-binding runtime matrix remains incomplete. |
-| M09 / Regression delivery | IN PROGRESS | Windows 61-test suite and shared core suite pass. Standalone harness interfaces exist in service modules. | A complete standalone integration executable and more native evidence remain. |
+| M09 / Regression delivery | IN PROGRESS | 63 Windows unit tests and 21 core session_fake tests pass; standalone harness and native DPAPI/playback evidence are recorded. | Complete native capture, physical-hook runtime matrix and resource measurement remain hardware/approval gated. |
 
 ## M01 safety regression correction
 
@@ -39,6 +40,10 @@
 
 ## Validation evidence
 
+- 2026-12-28: Windows unit suite passed: 63 passed, 0 failed.
+- 2026-12-28: Core session_fake suite passed: 21 passed, 0 failed.
+- 2026-12-28: Standalone harness with `CEASER_NIX_NATIVE_TEST=1` performed dummy DPAPI storage and native WASAPI playback; native playback passed. Native capture reached `IAudioCaptureClient::GetNextPacketSize` and returned `0x88890007 AUDCLNT_E_DEVICE_INVALIDATED`.
+- 2026-12-28 opt-in native harness: low-level keyboard/mouse monitor installed and dropped; native playback reached and completed; capture returned `0x88890007 AUDCLNT_E_DEVICE_INVALIDATED`.
 - `cargo test --locked --manifest-path clients/Cargo.toml -p ceaser-nix-client-core --test session_fake`: 21 passed, 0 failed.
 - `cargo test --locked --manifest-path clients/Cargo.toml -p ceaser-nix-client-core`: 21 unit, 6 brain E2E, 21 session_fake and 3 protocol tests passed.
 - `cargo test --locked --manifest-path clients/Cargo.toml -p ceaser-nix-windows --lib`: 62 passed, 0 failed.

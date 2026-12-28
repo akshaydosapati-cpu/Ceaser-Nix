@@ -1,4 +1,6 @@
-use super::audio::{AudioError, PlaybackChunk};
+use super::audio::{AudioCapture, AudioError, AudioStream, NativeAudio, PlaybackChunk};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceEvent {
@@ -55,6 +57,40 @@ pub fn validate_playback(chunk: &PlaybackChunk) -> Result<(), VoiceError> {
         || chunk.pcm_s16le.is_empty()
     {
         return Err(VoiceError::MalformedEvent);
+    }
+
+    pub struct NativeVoiceHandle {
+        stream: Box<dyn AudioStream>,
+        cancel: Arc<AtomicBool>,
+    }
+
+    impl NativeVoiceHandle {
+        pub fn start(device: Option<String>) -> Result<(Self, Arc<AtomicBool>), VoiceError> {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let mut audio = NativeAudio;
+            let stream = audio.start(device).map_err(VoiceError::Audio)?;
+            let handle = Self {
+                stream,
+                cancel: cancel.clone(),
+            };
+            Ok((handle, cancel))
+        }
+
+        pub fn next_chunk(&mut self) -> Result<Option<crate::services::audio::AudioChunk>, VoiceError> {
+            if self.cancel.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            self.stream.next_chunk().map_err(VoiceError::Audio)
+        }
+
+        pub fn stop(&mut self) -> Result<(), VoiceError> {
+            self.cancel.store(true, Ordering::SeqCst);
+            self.stream.stop().map_err(VoiceError::Audio)
+        }
+
+        pub fn is_cancelled(&self) -> bool {
+            self.cancel.load(Ordering::SeqCst)
+        }
     }
     Ok(())
 }
